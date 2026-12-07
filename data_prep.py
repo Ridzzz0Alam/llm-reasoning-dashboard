@@ -73,14 +73,19 @@ def _fetch_site_bundle() -> str:
     return _get(LIVEBENCH_URL + match.group(1)).decode("utf-8", "replace")
 
 
-def find_latest_release(bundle: str) -> str:
-    """Release ids are 8-digit dates (YYYYMMDD) listed in arrays in the bundle; take the newest."""
+def find_all_releases(bundle: str) -> list[str]:
+    """Return all 8-digit release ids (YYYYMMDD) listed in the bundle, sorted newest first."""
     ids = set()
     for arr in re.findall(r'\[(?:"\d{8}",?)+\]', bundle):
         ids.update(re.findall(r'"(\d{8})"', arr))
     if not ids:
         raise RuntimeError("Could not find any LiveBench release ids in the site bundle.")
-    return max(ids)
+    return sorted(ids, reverse=True)
+
+
+def find_latest_release(bundle: str) -> str:
+    """Release ids are 8-digit dates (YYYYMMDD) listed in arrays in the bundle; take the newest."""
+    return find_all_releases(bundle)[0]
 
 
 def parse_model_metadata(bundle: str, model_ids) -> dict:
@@ -133,15 +138,21 @@ def fetch_release(release: str | None = None) -> str:
     return release
 
 
-def latest_cached_release() -> str | None:
+def list_cached_releases() -> list[str]:
+    """Return all cached release ids in data/raw/, sorted newest first."""
     if not os.path.isdir(RAW_DIR):
-        return None
+        return []
     releases = [
         d.split("_", 1)[1] for d in os.listdir(RAW_DIR)
         if d.startswith("livebench_")
         and all(os.path.exists(os.path.join(RAW_DIR, d, f)) for f in RELEASE_FILES)
     ]
-    return max(releases) if releases else None
+    return sorted(releases, reverse=True)
+
+
+def latest_cached_release() -> str | None:
+    releases = list_cached_releases()
+    return releases[0] if releases else None
 
 
 # --------------------------------------------------------------------------
@@ -168,7 +179,7 @@ def release_label(release: str) -> str:
     return f"{release[:4]}-{release[4:6]}-{release[6:8]}"
 
 
-def build_from_raw(release: str):
+def build_from_raw(release: str, write_outputs: bool = True):
     raw = os.path.join(RAW_DIR, f"livebench_{release}")
     scores = pd.read_csv(os.path.join(raw, "table.csv"))
     cost = pd.read_csv(os.path.join(raw, "cost.csv"))
@@ -256,7 +267,8 @@ def build_from_raw(release: str):
     ]
     rest = [col for col in df.columns if col not in front and col not in cat_cols]
     df = df[front + cat_cols + rest]
-    df.to_csv(PROCESSED_MODELS_PATH, index=False)
+    if write_outputs:
+        df.to_csv(PROCESSED_MODELS_PATH, index=False)
 
     df_long = df.melt(
         id_vars=["model_name", "provider", "access_type", "cost_per_task", "time_per_task_min"],
@@ -265,7 +277,8 @@ def build_from_raw(release: str):
         value_name="score",
     )
     df_long["category"] = df_long["category_key"].map(labels)
-    df_long.to_csv(PROCESSED_CATS_PATH, index=False)
+    if write_outputs:
+        df_long.to_csv(PROCESSED_CATS_PATH, index=False)
 
     fetched_at = None
     fetched_path = os.path.join(raw, "fetched_at.txt")
@@ -282,17 +295,24 @@ def build_from_raw(release: str):
         "categories": [{"key": col, "label": labels[col], "weight": cat_weights[col]} for col in cat_cols],
         "missing_metadata": sorted(set(df["model_id"]) - set(model_meta)),
     }
-    with open(META_PATH, "w", encoding="utf-8") as f:
-        json.dump(meta, f, indent=1)
+    if write_outputs:
+        with open(META_PATH, "w", encoding="utf-8") as f:
+            json.dump(meta, f, indent=1)
 
-    print(f"Pipeline complete: LiveBench release {meta['release_date']}, {len(df)} models.")
-    print(f"  - Closed API:   {(df['access_type'] == 'Closed API').sum()}")
-    print(f"  - Open Weights: {(df['access_type'] == 'Open Weights').sum()}")
-    print(f"  - Pareto-optimal (Cost): {int(df['pareto_cost'].sum())}")
-    print(f"  - Pareto-optimal (Time): {int(df['pareto_speed'].sum())}")
-    if meta["missing_metadata"]:
-        print(f"  - No site metadata for: {', '.join(meta['missing_metadata'])}")
-    return df
+        print(f"Pipeline complete: LiveBench release {meta['release_date']}, {len(df)} models.")
+        print(f"  - Closed API:   {(df['access_type'] == 'Closed API').sum()}")
+        print(f"  - Open Weights: {(df['access_type'] == 'Open Weights').sum()}")
+        print(f"  - Pareto-optimal (Cost): {int(df['pareto_cost'].sum())}")
+        print(f"  - Pareto-optimal (Time): {int(df['pareto_speed'].sum())}")
+        if meta["missing_metadata"]:
+            print(f"  - No site metadata for: {', '.join(meta['missing_metadata'])}")
+        return df
+    return df, df_long, meta
+
+
+def load_release_frames(release: str):
+    """Build (df_models, df_cats, meta) in memory for any cached release."""
+    return build_from_raw(release, write_outputs=False)
 
 
 def run_pipeline(release: str | None = None, offline: bool = False):
@@ -320,6 +340,14 @@ def run_pipeline(release: str | None = None, offline: bool = False):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Fetch LiveBench data and build the dashboard datasets.")
     parser.add_argument("--release", help="Release id (YYYYMMDD). Defaults to the newest one.")
+    parser.add_argument("--history", type=int, default=0, help="Fetch the N newest releases into data/raw/ for trend charts.")
     parser.add_argument("--offline", action="store_true", help="Rebuild from the cached raw data only.")
     args = parser.parse_args()
+    if args.history and not args.offline:
+        bundle = _fetch_site_bundle()
+        for rel in find_all_releases(bundle)[: args.history]:
+            try:
+                fetch_release(rel)
+            except Exception as exc:
+                print(f"Skipping release {rel}: {exc}", file=sys.stderr)
     run_pipeline(release=args.release, offline=args.offline)

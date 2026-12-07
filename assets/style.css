@@ -597,3 +597,81 @@ body {
     font-size: 0.76rem;
     color: var(--text-muted);
 }
+
+
+/* ==========================================================================
+   Dynamic Insight Banners & Hybrid Router Panel
+   ========================================================================== */
+.insight-banner {
+    background-color: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-left: 3px solid var(--accent-reasoning);
+    border-radius: var(--radius-sm);
+    padding: 9px 14px;
+    font-size: 0.8rem;
+    color: var(--text-secondary);
+    margin-bottom: 12px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.insight-banner strong,
+.insight-highlight {
+    color: var(--text-primary);
+    font-weight: 600;
+}
+
+.insight-tag {
+    font-family: var(--font-mono);
+    font-size: 0.68rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--accent-reasoning);
+    background-color: rgba(245, 158, 11, 0.12);
+    border: 1px solid rgba(245, 158, 11, 0.28);
+    padding: 2px 6px;
+    border-radius: 4px;
+    flex-shrink: 0;
+}
+
+.router-panel {
+    background-color: var(--bg-elevated);
+    border: 1px solid var(--border-subtle);
+    border-left: 3px solid var(--accent-pareto);
+    border-radius: var(--radius-md);
+    padding: 14px 16px;
+    margin-top: 12px;
+}
+
+.router-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    background-color: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: 6px;
+    padding: 4px 9px;
+    font-size: 0.75rem;
+    color: var(--text-secondary);
+}
+
+.router-pill-cat {
+    font-family: var(--font-mono);
+    font-size: 0.69rem;
+    color: var(--text-muted);
+    text-transform: uppercase;
+}
+
+.router-pill-model {
+    color: var(--text-primary);
+    font-weight: 600;
+}
+
+.guardrail-input {
+    width: 115px !important;
+    font-family: var(--font-mono) !important;
+    font-size: 0.78rem !important;
+}

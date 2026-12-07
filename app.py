@@ -1,11 +1,12 @@
 import json
 import os
+from urllib.parse import parse_qs, urlencode
 
 import numpy as np
 import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
-from dash import Dash, Input, Output, State, ctx, dash_table, dcc, html
+from dash import Dash, Input, Output, State, ctx, dash_table, dcc, html, no_update
 import dash_bootstrap_components as dbc
 
 import data_prep
@@ -17,6 +18,22 @@ df_models = pd.read_csv(data_prep.PROCESSED_MODELS_PATH)
 df_cats = pd.read_csv(data_prep.PROCESSED_CATS_PATH)
 with open(data_prep.META_PATH, encoding="utf-8") as f:
     META = json.load(f)
+
+DEFAULT_RELEASE = META["release"]
+CACHED_RELEASES = data_prep.list_cached_releases() or [DEFAULT_RELEASE]
+RELEASE_CACHE = {DEFAULT_RELEASE: (df_models, df_cats, META)}
+for _rel in CACHED_RELEASES:
+    if _rel not in RELEASE_CACHE:
+        try:
+            RELEASE_CACHE[_rel] = data_prep.load_release_frames(_rel)
+        except Exception:
+            continue
+CACHED_RELEASES = sorted(RELEASE_CACHE.keys(), reverse=True)
+
+
+def get_release_data(release_id=None):
+    rel = release_id if release_id in RELEASE_CACHE else DEFAULT_RELEASE
+    return RELEASE_CACHE[rel]
 
 RELEASE_DATE = META["release_date"]
 CATEGORIES = [(c["key"], c["label"]) for c in META["categories"]]
@@ -77,6 +94,7 @@ WORKLOAD_PROFILES = {
 }
 
 ALL_PROVIDERS = sorted(df_models["provider"].unique())
+ALL_EFFORTS = sorted([e for e in df_models["effort"].dropna().unique() if str(e).strip() not in ("", "—")])
 ALL_MODEL_NAMES = df_models["model_name"].tolist()
 MAX_COST_CEIL = float(np.ceil(df_models["cost_per_task"].max()))
 MAX_TIME_CEIL = int(np.ceil(df_models["time_per_task_min"].max() / 10.0) * 10)
@@ -142,13 +160,15 @@ def base_layout(fig, height=430):
     return fig
 
 
-def filter_dataframe(df, access, providers, search_text, max_cost, max_time, brush_ranges):
+def filter_dataframe(df, access, providers, efforts, search_text, max_cost, max_time, brush_ranges):
     """Apply all toolbar filters + Parallel Coordinates brushed axis constraints."""
     dff = df.copy()
     if access != "All":
         dff = dff[dff["access_type"] == access]
     if providers:
         dff = dff[dff["provider"].isin(providers)]
+    if efforts:
+        dff = dff[dff["effort"].isin(efforts)]
     if search_text and search_text.strip():
         q = search_text.strip().lower()
         dff = dff[
@@ -253,6 +273,8 @@ y_metric_options = [{"label": "Y: Overall Score", "value": "global_score"}] + [
 
 app.layout = html.Div(
     [
+        dcc.Location(id="url", refresh=False),
+        dcc.Download(id="download-csv"),
         dcc.Store(id="parcoords-brush-store", data={}),
         dcc.Store(id="active-preset-store", data="all"),
         methodology_modal,
@@ -276,18 +298,31 @@ app.layout = html.Div(
                                     className="brand-subtitle",
                                 ),
                             ],
-                            lg=7, md=7,
+                            lg=6, md=6,
                         ),
                         dbc.Col(
                             html.Div(
                                 [
+                                    html.Div(
+                                        dcc.Dropdown(
+                                            id="release-select",
+                                            options=[
+                                                {"label": f"Release {data_prep.release_label(r)}", "value": r}
+                                                for r in CACHED_RELEASES
+                                            ],
+                                            value=DEFAULT_RELEASE,
+                                            clearable=False,
+                                        ),
+                                        style={"width": "165px"},
+                                        className="me-2",
+                                    ),
                                     html.Span(id="topbar-count-pill", className="status-pill me-2"),
                                     dbc.Button("Methodology", id="open-modal", className="btn-ghost me-2"),
                                     dbc.Button("Reset Filters", id="reset-btn", className="btn-ghost"),
                                 ],
                                 className="d-flex align-items-center justify-content-md-end flex-wrap gap-1 mt-2 mt-md-0",
                             ),
-                            lg=5, md=5,
+                            lg=6, md=6,
                             className="align-self-center",
                         ),
                     ],
@@ -331,7 +366,7 @@ app.layout = html.Div(
                                         debounce=True,
                                     ),
                                 ],
-                                lg=3, md=4, sm=6, className="mb-2 mb-lg-0",
+                                lg=2, md=4, sm=6, className="mb-2 mb-lg-0",
                             ),
                             dbc.Col(
                                 [
@@ -360,7 +395,20 @@ app.layout = html.Div(
                                         placeholder="All providers",
                                     ),
                                 ],
-                                lg=3, md=4, sm=6, className="mb-2 mb-lg-0",
+                                lg=2, md=4, sm=6, className="mb-2 mb-lg-0",
+                            ),
+                            dbc.Col(
+                                [
+                                    html.Label("Effort", className="control-label"),
+                                    dcc.Dropdown(
+                                        id="effort-filter",
+                                        options=[{"label": e, "value": e} for e in ALL_EFFORTS],
+                                        value=[],
+                                        multi=True,
+                                        placeholder="All efforts",
+                                    ),
+                                ],
+                                lg=2, md=4, sm=6, className="mb-2 mb-lg-0",
                             ),
                             dbc.Col(
                                 [
@@ -421,7 +469,9 @@ app.layout = html.Div(
                         dbc.Tab(
                             label="Frontier & Head-to-Head",
                             tab_id="tab-frontier",
-                            children=dbc.Row(
+                            children=[
+                                html.Div(id="insight-frontier", className="insight-banner"),
+                                dbc.Row(
                                 [
                                     dbc.Col(
                                         html.Div(
@@ -517,13 +567,16 @@ app.layout = html.Div(
                                 ],
                                 className="g-3",
                             ),
+                            ],
                         ),
 
                         # TAB 2: Open vs Closed Gap & Cost Breakdown
                         dbc.Tab(
                             label="Open vs Closed & Cost Breakdown",
                             tab_id="tab-gap",
-                            children=dbc.Row(
+                            children=[
+                                html.Div(id="insight-gap", className="insight-banner"),
+                                dbc.Row(
                                 [
                                     dbc.Col(
                                         html.Div(
@@ -592,9 +645,111 @@ app.layout = html.Div(
                                 ],
                                 className="g-3",
                             ),
+                            ],
                         ),
 
-                        # TAB 3: Workload Simulator & Multi-Axis Brush
+                        # TAB 3: Price Illusion, Lab Showdown & Release Trends
+                        dbc.Tab(
+                            label="Price Illusion & Lab Showdown",
+                            tab_id="tab-illusion",
+                            children=[
+                                html.Div(id="insight-illusion", className="insight-banner"),
+                                dbc.Row(
+                                    [
+                                        dbc.Col(
+                                            html.Div(
+                                                [
+                                                    html.Div(
+                                                        [
+                                                            html.Div(
+                                                                [
+                                                                    html.H2("The List Price Illusion", className="panel-title"),
+                                                                    html.P(
+                                                                        "Why cheap per-token list prices can still cost more per task when models think longer.",
+                                                                        className="panel-subtitle",
+                                                                    ),
+                                                                ]
+                                                            ),
+                                                            html.Div(
+                                                                dbc.RadioItems(
+                                                                    id="illusion-chart-mode",
+                                                                    options=[
+                                                                        {"label": "List vs Actual", "value": "scatter"},
+                                                                        {"label": "Token Eff.", "value": "efficiency"},
+                                                                    ],
+                                                                    value="scatter",
+                                                                    className="segmented-control",
+                                                                ),
+                                                                style={"width": "195px"},
+                                                            ),
+                                                        ],
+                                                        className="panel-header",
+                                                    ),
+                                                    dcc.Graph(
+                                                        id="illusion-graph",
+                                                        config={"displayModeBar": False},
+                                                    ),
+                                                ],
+                                                className="surface-card h-100",
+                                            ),
+                                            lg=6, className="mb-3 mb-lg-0",
+                                        ),
+                                        dbc.Col(
+                                            html.Div(
+                                                [
+                                                    html.Div(
+                                                        [
+                                                            html.Div(
+                                                                [
+                                                                    html.H2("Provider / Lab Showdown", className="panel-title"),
+                                                                    html.P(
+                                                                        "Best model score per lab across every LiveBench category (sorted by top overall score).",
+                                                                        className="panel-subtitle",
+                                                                    ),
+                                                                ]
+                                                            ),
+                                                        ],
+                                                        className="panel-header",
+                                                    ),
+                                                    dcc.Graph(
+                                                        id="lab-graph",
+                                                        config={"displayModeBar": False},
+                                                    ),
+                                                ],
+                                                className="surface-card h-100",
+                                            ),
+                                            lg=6,
+                                        ),
+                                    ],
+                                    className="g-3 mb-3",
+                                ),
+                                html.Div(
+                                    [
+                                        html.Div(
+                                            [
+                                                html.Div(
+                                                    [
+                                                        html.H2("Multi-Release Progress Over Time", className="panel-title"),
+                                                        html.P(
+                                                            "Tracks top Closed API, top Open Weights, and median cost across cached LiveBench releases.",
+                                                            className="panel-subtitle",
+                                                        ),
+                                                    ]
+                                                ),
+                                            ],
+                                            className="panel-header",
+                                        ),
+                                        dcc.Graph(
+                                            id="trend-graph",
+                                            config={"displayModeBar": False},
+                                        ),
+                                    ],
+                                    className="surface-card",
+                                ),
+                            ],
+                        ),
+
+                        # TAB 4: Workload Simulator & Multi-Axis Brush
                         dbc.Tab(
                             label="Workload Simulator & Multi-Axis Brush",
                             tab_id="tab-simulator",
@@ -607,7 +762,7 @@ app.layout = html.Div(
                                                     [
                                                         html.H2("Workload Recommendation Simulator", className="panel-title"),
                                                         html.P(
-                                                            "Choose your workload profile and monthly task volume to rank models by weighted category score and estimated spend.",
+                                                            "Set your workload profile, volume, and optional budget/SLA guardrails to compare top single models vs. a Best-of-Breed Hybrid Router.",
                                                             className="panel-subtitle",
                                                         ),
                                                     ]
@@ -615,22 +770,25 @@ app.layout = html.Div(
                                                 html.Div(
                                                     [
                                                         html.Div(
-                                                            dcc.Dropdown(
-                                                                id="workload-profile",
-                                                                options=[
-                                                                    {"label": v["label"], "value": k}
-                                                                    for k, v in WORKLOAD_PROFILES.items()
-                                                                ],
-                                                                value="coding",
-                                                                clearable=False,
-                                                            ),
-                                                            style={"width": "230px"},
+                                                            [
+                                                                html.Label("Profile", className="control-label"),
+                                                                dcc.Dropdown(
+                                                                    id="workload-profile",
+                                                                    options=[
+                                                                        {"label": v["label"], "value": k}
+                                                                        for k, v in WORKLOAD_PROFILES.items()
+                                                                    ],
+                                                                    value="coding",
+                                                                    clearable=False,
+                                                                ),
+                                                            ],
+                                                            style={"width": "215px"},
                                                         ),
                                                         html.Div(
                                                             [
                                                                 html.Div(
                                                                     [
-                                                                        html.Span("Monthly Volume: ", className="control-label mb-0 d-inline"),
+                                                                        html.Span("Volume: ", className="control-label mb-0 d-inline"),
                                                                         html.Span(id="volume-label", className="mono small text-light"),
                                                                     ],
                                                                     className="mb-1",
@@ -644,15 +802,59 @@ app.layout = html.Div(
                                                                     marks={100: "100", 2500: "2.5k", 5000: "5k", 10000: "10k"},
                                                                 ),
                                                             ],
-                                                            style={"width": "240px"},
+                                                            style={"width": "210px"},
+                                                        ),
+                                                        html.Div(
+                                                            [
+                                                                html.Label("Max $/Mo", className="control-label"),
+                                                                dbc.Input(
+                                                                    id="sim-max-budget",
+                                                                    type="number",
+                                                                    min=0,
+                                                                    step=100,
+                                                                    placeholder="No cap",
+                                                                    className="editorial-input guardrail-input",
+                                                                    debounce=True,
+                                                                ),
+                                                            ]
+                                                        ),
+                                                        html.Div(
+                                                            [
+                                                                html.Label("Max Min/Task", className="control-label"),
+                                                                dbc.Input(
+                                                                    id="sim-max-time",
+                                                                    type="number",
+                                                                    min=1,
+                                                                    step=5,
+                                                                    placeholder="No cap",
+                                                                    className="editorial-input guardrail-input",
+                                                                    debounce=True,
+                                                                ),
+                                                            ]
+                                                        ),
+                                                        html.Div(
+                                                            [
+                                                                html.Label("Router Goal", className="control-label"),
+                                                                dbc.RadioItems(
+                                                                    id="router-mode",
+                                                                    options=[
+                                                                        {"label": "Accuracy", "value": "accuracy"},
+                                                                        {"label": "Value", "value": "value"},
+                                                                    ],
+                                                                    value="accuracy",
+                                                                    className="segmented-control",
+                                                                ),
+                                                            ],
+                                                            style={"width": "155px"},
                                                         ),
                                                     ],
-                                                    className="d-flex align-items-center flex-wrap gap-3",
+                                                    className="d-flex align-items-end flex-wrap gap-3",
                                                 ),
                                             ],
                                             className="panel-header",
                                         ),
                                         dbc.Row(id="simulator-results-row", className="g-2"),
+                                        html.Div(id="simulator-router-box"),
                                     ],
                                     className="surface-card mb-3",
                                 ),
@@ -707,14 +909,15 @@ app.layout = html.Div(
                                         ),
                                     ]
                                 ),
-                                html.Span(
+                                html.Div(
                                     [
                                         html.Span(className="access-dot-closed me-1"),
                                         html.Span("Closed API", className="small text-secondary me-3"),
                                         html.Span(className="access-dot-open me-1"),
-                                        html.Span("Open Weights", className="small text-secondary"),
+                                        html.Span("Open Weights", className="small text-secondary me-3"),
+                                        dbc.Button("Export CSV", id="export-csv-btn", className="btn-ghost"),
                                     ],
-                                    className="d-inline-flex align-items-center",
+                                    className="d-inline-flex align-items-center flex-wrap gap-1",
                                 ),
                             ],
                             className="panel-header",
@@ -726,6 +929,7 @@ app.layout = html.Div(
                                 {"name": "Model", "id": "model_name"},
                                 {"name": "Provider", "id": "provider"},
                                 {"name": "Access", "id": "access_type"},
+                                {"name": "Effort", "id": "effort"},
                                 {"name": "Overall", "id": "global_score", "type": "numeric"},
                                 {"name": "Agentic", "id": "long_agentic", "type": "numeric"},
                                 {"name": "Coding", "id": "coding", "type": "numeric"},
@@ -826,12 +1030,83 @@ app.layout = html.Div(
 # ==========================================================================
 
 FILTER_INPUTS = [
+    Input("release-select", "value"),
     Input("access-filter", "value"),
     Input("provider-filter", "value"),
+    Input("effort-filter", "value"),
     Input("search-input", "value"),
     Input("cost-slider", "value"),
     Input("time-slider", "value"),
 ]
+
+
+@app.callback(
+    [
+        Output("release-select", "value"),
+        Output("access-filter", "value"),
+        Output("effort-filter", "value"),
+        Output("search-input", "value"),
+        Output("workspace-tabs", "active_tab"),
+        Output("radar-model-select", "value"),
+    ],
+    Input("url", "pathname"),
+    State("url", "search"),
+)
+def hydrate_from_url(_, search):
+    """Hydrate filters, active tab, and compared models from shareable URL query params."""
+    if not search or search == "?":
+        return (no_update,) * 6
+    params = parse_qs(search.lstrip("?"))
+
+    rel = params.get("release", [None])[0]
+    rel_out = rel if rel in RELEASE_CACHE else no_update
+
+    acc = params.get("access", [None])[0]
+    acc_out = acc if acc in ("All", "Open Weights", "Closed API") else no_update
+
+    eff_raw = params.get("effort", [None])[0]
+    eff_out = [e for e in eff_raw.split(",") if e in ALL_EFFORTS] if eff_raw else no_update
+
+    q = params.get("q", [None])[0]
+    q_out = q if q is not None else no_update
+
+    tab = params.get("tab", [None])[0]
+    tab_out = tab if tab in ("tab-frontier", "tab-gap", "tab-illusion", "tab-simulator") else no_update
+
+    models_raw = params.get("models", [None])[0]
+    models_out = [m for m in models_raw.split("|") if m in ALL_MODEL_NAMES][:4] if models_raw else no_update
+
+    return rel_out, acc_out, eff_out, q_out, tab_out, models_out
+
+
+@app.callback(
+    Output("url", "search"),
+    [
+        Input("release-select", "value"),
+        Input("access-filter", "value"),
+        Input("effort-filter", "value"),
+        Input("search-input", "value"),
+        Input("workspace-tabs", "active_tab"),
+        Input("radar-model-select", "value"),
+    ],
+    prevent_initial_call=True,
+)
+def sync_state_to_url(release_id, access, efforts, search_text, active_tab, radar_models):
+    """Encode active dashboard state into a clean shareable URL query string."""
+    params = {}
+    if release_id and release_id != DEFAULT_RELEASE:
+        params["release"] = release_id
+    if access and access != "All":
+        params["access"] = access
+    if efforts:
+        params["effort"] = ",".join(efforts)
+    if search_text and search_text.strip():
+        params["q"] = search_text.strip()
+    if active_tab and active_tab != "tab-frontier":
+        params["tab"] = active_tab
+    if radar_models and list(radar_models) != list(DEFAULT_RADAR_MODELS):
+        params["models"] = "|".join(radar_models[:4])
+    return ("?" + urlencode(params)) if params else ""
 
 
 @app.callback(
@@ -847,9 +1122,10 @@ def toggle_modal(open_clicks, close_clicks, is_open):
 
 @app.callback(
     [
-        Output("search-input", "value"),
-        Output("access-filter", "value"),
+        Output("search-input", "value", allow_duplicate=True),
+        Output("access-filter", "value", allow_duplicate=True),
         Output("provider-filter", "value"),
+        Output("effort-filter", "value", allow_duplicate=True),
         Output("cost-slider", "value"),
         Output("time-slider", "value"),
         Output("parcoords-brush-store", "data", allow_duplicate=True),
@@ -868,14 +1144,14 @@ def toggle_modal(open_clicks, close_clicks, is_open):
 def apply_preset_or_reset(*_):
     trigger = ctx.triggered_id
     if trigger == "preset-closed":
-        return "", "Closed API", [], MAX_COST_CEIL, MAX_TIME_CEIL, {}, "closed"
+        return "", "Closed API", [], [], MAX_COST_CEIL, MAX_TIME_CEIL, {}, "closed"
     if trigger == "preset-open":
-        return "", "Open Weights", [], MAX_COST_CEIL, MAX_TIME_CEIL, {}, "open"
+        return "", "Open Weights", [], [], MAX_COST_CEIL, MAX_TIME_CEIL, {}, "open"
     if trigger == "preset-fast":
-        return "", "All", [], MAX_COST_CEIL, FAST_TIME, {}, "fast"
+        return "", "All", [], [], MAX_COST_CEIL, FAST_TIME, {}, "fast"
     if trigger == "preset-budget":
-        return "", "All", [], BUDGET_COST, MAX_TIME_CEIL, {}, "budget"
-    return "", "All", [], MAX_COST_CEIL, MAX_TIME_CEIL, {}, "all"
+        return "", "All", [], [], BUDGET_COST, MAX_TIME_CEIL, {}, "budget"
+    return "", "All", [], [], MAX_COST_CEIL, MAX_TIME_CEIL, {}, "all"
 
 
 @app.callback(
@@ -949,8 +1225,9 @@ def capture_parcoords_brush(restyle_data, current_store):
     ],
     FILTER_INPUTS + [Input("parcoords-brush-store", "data")],
 )
-def update_parcoords(access, providers, search_text, max_cost, max_time, brush_ranges):
-    dff = filter_dataframe(df_models, access, providers, search_text, max_cost, max_time, {})
+def update_parcoords(release_id, access, providers, efforts, search_text, max_cost, max_time, brush_ranges):
+    rel_models, _, _ = get_release_data(release_id)
+    dff = filter_dataframe(rel_models, access, providers, efforts, search_text, max_cost, max_time, {})
 
     if dff.empty:
         fig = go.Figure()
@@ -960,10 +1237,12 @@ def update_parcoords(access, providers, search_text, max_cost, max_time, brush_r
     access_num = dff["access_type"].map({"Open Weights": 0, "Closed API": 1})
     dimensions = []
     for col, label in PARCOORDS_AXES:
+        if col not in dff.columns:
+            continue
         dim = dict(
             label=label,
             values=dff[col],
-            range=[float(df_models[col].min()), float(df_models[col].max())],
+            range=[float(rel_models[col].min()), float(rel_models[col].max())],
         )
         if brush_ranges and col in brush_ranges:
             dim["constraintrange"] = brush_ranges[col]
@@ -1023,6 +1302,8 @@ def kpi_tile(label, value, meta, color_class):
     [
         Output("topbar-count-pill", "children"),
         Output("kpi-row", "children"),
+        Output("insight-frontier", "children"),
+        Output("insight-gap", "children"),
         Output("scatter-graph", "figure"),
         Output("gap-graph", "figure"),
         Output("cost-graph", "figure"),
@@ -1037,16 +1318,17 @@ def kpi_tile(label, value, meta, color_class):
     ],
 )
 def update_linked_views(
-    access, providers, search_text, max_cost, max_time,
+    release_id, access, providers, efforts, search_text, max_cost, max_time,
     brush_ranges, x_metric, y_metric, scatter_options, gap_mode
 ):
-    dff = filter_dataframe(df_models, access, providers, search_text, max_cost, max_time, brush_ranges)
+    rel_models, rel_cats, _ = get_release_data(release_id)
+    dff = filter_dataframe(rel_models, access, providers, efforts, search_text, max_cost, max_time, brush_ranges)
 
     c_df = dff[dff["access_type"] == "Closed API"]
     o_df = dff[dff["access_type"] == "Open Weights"]
 
     n_models = len(dff)
-    topbar_text = f"{n_models} / {len(df_models)} models"
+    topbar_text = f"{n_models} / {len(rel_models)} models"
 
     avg_c = c_df["global_score"].mean() if not c_df.empty else np.nan
     avg_o = o_df["global_score"].mean() if not o_df.empty else np.nan
@@ -1096,7 +1378,8 @@ def update_linked_views(
     if dff.empty:
         empty_fig = base_layout(go.Figure(), height=430)
         empty_fig.add_annotation(text="No models match current filters.", showarrow=False, font=dict(size=14, color="#71717a"))
-        return topbar_text, kpis, empty_fig, empty_fig, empty_fig, []
+        empty_insight = [html.Span("INSIGHT", className="insight-tag"), html.Span("No models match the active filters — widen your sliders or reset filters.")]
+        return topbar_text, kpis, empty_insight, empty_insight, empty_fig, empty_fig, empty_fig, []
 
     # ------------------------------------------------------------------
     # 1. Efficiency Frontier Scatter
@@ -1187,7 +1470,7 @@ def update_linked_views(
     # ------------------------------------------------------------------
     # 2. Closed vs Open Gap by Category
     # ------------------------------------------------------------------
-    dff_cats = df_cats[df_cats["model_name"].isin(dff["model_name"])]
+    dff_cats = rel_cats[rel_cats["model_name"].isin(dff["model_name"])]
     closed, open_ = "Closed API", "Open Weights"
 
     if gap_mode == "dumbbell":
@@ -1322,11 +1605,332 @@ def update_linked_views(
     table_df["time_per_task_min"] = table_df["time_per_task_min"].round(1)
     table_data = table_df.to_dict("records")
 
-    return topbar_text, kpis, scatter_fig, gap_fig, cost_fig, table_data
+    # ------------------------------------------------------------------
+    # Dynamic 1-Line Insight Banners (Tab 1 & Tab 2)
+    # ------------------------------------------------------------------
+    frontier_parts = [
+        html.Span("TAKEAWAY", className="insight-tag"),
+        html.Span("Overall leader: "),
+        html.Strong(f"{top['model_name']} ({top['global_score']:.1f}, {fmt_money(top['cost_per_task'])}/task)"),
+    ]
+    if not o_df.empty:
+        top_o = o_df.iloc[0]
+        frontier_parts.extend([
+            html.Span(" · Top Open Weights: "),
+            html.Strong(f"{top_o['model_name']} ({top_o['global_score']:.1f}, {fmt_money(top_o['cost_per_task'])}/task)"),
+        ])
+    cost_pareto = dff[dff["pareto_cost"]].dropna(subset=["cost_per_task"]).sort_values("cost_per_task")
+    if not cost_pareto.empty:
+        val_pick = cost_pareto.iloc[len(cost_pareto) // 2]
+        frontier_parts.extend([
+            html.Span(" · Cost-frontier sweet spot: "),
+            html.Strong(f"{val_pick['model_name']} ({val_pick['global_score']:.1f} @ {fmt_money(val_pick['cost_per_task'])}/task)"),
+        ])
+
+    cat_summary = dff_cats.groupby(["category", "access_type"])["score"].mean().unstack("access_type")
+    if closed in cat_summary.columns and open_ in cat_summary.columns:
+        diffs = (cat_summary[closed] - cat_summary[open_]).dropna()
+        narrow_cat, narrow_val = diffs.idxmin(), diffs.min()
+        wide_cat, wide_val = diffs.idxmax(), diffs.max()
+        c_med = c_df["cost_per_task"].median()
+        o_med = o_df["cost_per_task"].median()
+        ratio_txt = f" at {c_med / o_med:.1f}× lower median cost/task" if pd.notna(c_med) and pd.notna(o_med) and o_med > 0 else ""
+        gap_insight = [
+            html.Span("TAKEAWAY", className="insight-tag"),
+            html.Span("Open Weights trail Closed APIs by "),
+            html.Strong(f"{gap_pts:+.1f} pts"),
+            html.Span(f" overall — narrowest in {narrow_cat} ({narrow_val:+.1f}), widest in {wide_cat} ({wide_val:+.1f}){ratio_txt}."),
+        ]
+    else:
+        gap_insight = [
+            html.Span("TAKEAWAY", className="insight-tag"),
+            html.Span(f"Showing {len(dff)} models ({access} filter active) — switch Access to 'All' to compare Closed API vs. Open Weights category gaps."),
+        ]
+
+    return topbar_text, kpis, frontier_parts, gap_insight, scatter_fig, gap_fig, cost_fig, table_data
 
 
 @app.callback(
-    Output("radar-model-select", "value"),
+    [
+        Output("insight-illusion", "children"),
+        Output("illusion-graph", "figure"),
+        Output("lab-graph", "figure"),
+        Output("trend-graph", "figure"),
+    ],
+    FILTER_INPUTS + [
+        Input("parcoords-brush-store", "data"),
+        Input("illusion-chart-mode", "value"),
+    ],
+)
+def update_illusion_and_labs(
+    release_id, access, providers, efforts, search_text, max_cost, max_time,
+    brush_ranges, illusion_mode
+):
+    rel_models, _, rel_meta = get_release_data(release_id)
+    dff = filter_dataframe(rel_models, access, providers, efforts, search_text, max_cost, max_time, brush_ranges)
+    rel_cats_meta = [(c["key"], c["label"]) for c in rel_meta["categories"] if c["key"] in dff.columns]
+
+    # ------------------------------------------------------------------
+    # 1. Multi-Release Trend Figure (built across all cached releases)
+    # ------------------------------------------------------------------
+    trend_rows = []
+    for rel in sorted(RELEASE_CACHE.keys()):
+        rm, _, rmeta = RELEASE_CACHE[rel]
+        c_sub = rm[rm["access_type"] == "Closed API"]
+        o_sub = rm[rm["access_type"] == "Open Weights"]
+        trend_rows.append({
+            "release_date": rmeta["release_date"],
+            "best_closed": c_sub["global_score"].max() if not c_sub.empty else np.nan,
+            "best_open": o_sub["global_score"].max() if not o_sub.empty else np.nan,
+            "median_cost": rm["cost_per_task"].median(),
+            "n_models": len(rm),
+        })
+    trend_df = pd.DataFrame(trend_rows)
+    trend_fig = go.Figure()
+    if len(trend_df) >= 2:
+        trend_fig.add_trace(
+            go.Scatter(
+                x=trend_df["release_date"], y=trend_df["best_closed"],
+                mode="lines+markers+text", name="Top Closed API",
+                line=dict(color=ACCESS_COLORS["Closed API"], width=2.4),
+                text=[f"{v:.1f}" for v in trend_df["best_closed"]], textposition="top center",
+                textfont=dict(size=10, color=ACCESS_COLORS["Closed API"], family="JetBrains Mono, monospace"),
+            )
+        )
+        trend_fig.add_trace(
+            go.Scatter(
+                x=trend_df["release_date"], y=trend_df["best_open"],
+                mode="lines+markers+text", name="Top Open Weights",
+                line=dict(color=ACCESS_COLORS["Open Weights"], width=2.4),
+                text=[f"{v:.1f}" for v in trend_df["best_open"]], textposition="bottom center",
+                textfont=dict(size=10, color=ACCESS_COLORS["Open Weights"], family="JetBrains Mono, monospace"),
+            )
+        )
+        trend_fig = base_layout(trend_fig, height=250)
+        trend_fig.update_layout(
+            yaxis_title="Top Overall Score",
+            xaxis_title="LiveBench Release",
+            legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1, font=dict(size=11)),
+            margin=dict(l=48, r=24, t=34, b=40),
+        )
+    else:
+        row0 = trend_df.iloc[0]
+        trend_fig = base_layout(trend_fig, height=180)
+        trend_fig.add_annotation(
+            text=(
+                f"1 cached release loaded ({row0['release_date']}: Top Closed {row0['best_closed']:.1f}, "
+                f"Top Open {row0['best_open']:.1f}, Median {fmt_money(row0['median_cost'])}/task).<br>"
+                "Run `python data_prep.py --history 3` to cache past releases and unlock multi-release trend lines."
+            ),
+            showarrow=False,
+            font=dict(size=12, color="#a1a1aa"),
+        )
+        trend_fig.update_xaxes(visible=False)
+        trend_fig.update_yaxes(visible=False)
+
+    if dff.empty:
+        empty_fig = base_layout(go.Figure(), height=410)
+        empty_fig.add_annotation(text="No models match current filters.", showarrow=False, font=dict(size=14, color="#71717a"))
+        empty_insight = [html.Span("TAKEAWAY", className="insight-tag"), html.Span("No models match the active filters.")]
+        return empty_insight, empty_fig, empty_fig, trend_fig
+
+    # ------------------------------------------------------------------
+    # 2. The List Price Illusion (Scatter vs Token Efficiency)
+    # ------------------------------------------------------------------
+    ill_df = dff.dropna(subset=["blended_price_1m", "cost_per_task", "avg_output_tokens"]).copy()
+    ill_df = ill_df[(ill_df["blended_price_1m"] > 0) & (ill_df["cost_per_task"] > 0) & (ill_df["avg_output_tokens"] > 0)]
+    ill_df["score_per_10k_tok"] = (ill_df["global_score"] / (ill_df["avg_output_tokens"] / 10000.0)).round(2)
+    ill_df["cost_to_list_ratio"] = ill_df["cost_per_task"] / ill_df["blended_price_1m"]
+
+    if ill_df.empty:
+        illusion_fig = base_layout(go.Figure(), height=420)
+        illusion_fig.add_annotation(text="No pricing/token data available for this cohort.", showarrow=False, font=dict(size=13, color="#71717a"))
+    elif illusion_mode == "scatter":
+        illusion_fig = px.scatter(
+            ill_df,
+            x="blended_price_1m",
+            y="cost_per_task",
+            color="access_type",
+            size="avg_output_tokens",
+            size_max=24,
+            log_x=True,
+            log_y=True,
+            color_discrete_map=ACCESS_COLORS,
+            hover_name="model_name",
+            hover_data={
+                "provider": True,
+                "global_score": ":.1f",
+                "blended_price_1m": ":$.2f",
+                "cost_per_task": ":$.3f",
+                "avg_output_tokens": ":,.0f",
+                "score_per_10k_tok": ":.1f",
+                "access_type": False,
+            },
+            labels={
+                "blended_price_1m": "Blended List Price ($ / 1M tokens)",
+                "cost_per_task": "Actual Measured Cost per Task ($)",
+                "avg_output_tokens": "Output Tokens / Task",
+                "score_per_10k_tok": "Score / 10k Output Tok",
+                "access_type": "Access",
+            },
+        )
+        illusion_fig.update_traces(marker=dict(opacity=0.88, line=dict(width=1, color="#09090b")))
+
+        # Median ratio reference line: above = verbose/expensive for its list price; below = concise
+        med_ratio = float(ill_df["cost_to_list_ratio"].median())
+        x_min, x_max = float(ill_df["blended_price_1m"].min()), float(ill_df["blended_price_1m"].max())
+        illusion_fig.add_trace(
+            go.Scatter(
+                x=[x_min, x_max],
+                y=[x_min * med_ratio, x_max * med_ratio],
+                mode="lines",
+                name="Median Verbosity Line",
+                line=dict(color="#52525b", width=1.5, dash="dash"),
+                hoverinfo="skip",
+            )
+        )
+        # Annotate top 2 most verbose-for-list-price and top 2 most concise high-scoring models
+        high_score = ill_df[ill_df["global_score"] >= ill_df["global_score"].median()]
+        outliers = pd.concat([
+            ill_df.nlargest(2, "cost_to_list_ratio"),
+            high_score.nsmallest(2, "cost_to_list_ratio"),
+        ]).drop_duplicates(subset=["model_name"])
+        for _, r in outliers.iterrows():
+            illusion_fig.add_annotation(
+                x=np.log10(r["blended_price_1m"]),
+                y=np.log10(r["cost_per_task"]),
+                text=r["model_name"],
+                showarrow=True,
+                arrowhead=0,
+                arrowcolor="#52525b",
+                ax=0,
+                ay=-22 if r["cost_to_list_ratio"] >= med_ratio else 22,
+                font=dict(size=10, color="#e4e4e7", family="Inter, sans-serif"),
+            )
+        illusion_fig = base_layout(illusion_fig, height=420)
+        illusion_fig.update_layout(
+            legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0, font=dict(size=11)),
+            margin=dict(l=54, r=20, t=42, b=46),
+        )
+    else:
+        eff_df = ill_df.nlargest(15, "score_per_10k_tok").sort_values("score_per_10k_tok", ascending=True)
+        illusion_fig = px.bar(
+            eff_df,
+            x="score_per_10k_tok",
+            y="model_name",
+            color="access_type",
+            orientation="h",
+            color_discrete_map=ACCESS_COLORS,
+            hover_data={
+                "global_score": ":.1f",
+                "avg_output_tokens": ":,.0f",
+                "cost_per_task": ":$.3f",
+                "access_type": False,
+            },
+            labels={
+                "score_per_10k_tok": "Token Efficiency (Overall Score per 10k Output Tokens)",
+                "model_name": "",
+                "access_type": "Access",
+            },
+        )
+        illusion_fig = base_layout(illusion_fig, height=420)
+        illusion_fig.update_layout(
+            legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1, font=dict(size=11)),
+            margin=dict(l=165, r=24, t=40, b=44),
+        )
+
+    # ------------------------------------------------------------------
+    # 3. Provider / Lab Showdown Heatmap
+    # ------------------------------------------------------------------
+    cat_keys_rel = [k for k, _ in rel_cats_meta]
+    cat_short = [SHORT_LABELS.get(k, lbl) for k, lbl in rel_cats_meta]
+    prov_order = (
+        dff.groupby("provider")["global_score"]
+        .max()
+        .sort_values(ascending=False)
+        .head(12)
+        .index.tolist()
+    )
+    z_vals, text_vals, hover_vals = [], [], []
+    for prov in prov_order[::-1]:
+        p_sub = dff[dff["provider"] == prov]
+        z_row, t_row, h_row = [], [], []
+        for k, lbl in rel_cats_meta:
+            valid = p_sub.dropna(subset=[k])
+            if valid.empty:
+                z_row.append(np.nan)
+                t_row.append("—")
+                h_row.append(f"<b>{prov}</b> · {lbl}: No data")
+            else:
+                best = valid.loc[valid[k].idxmax()]
+                z_row.append(best[k])
+                t_row.append(f"{best[k]:.1f}")
+                h_row.append(f"<b>{prov}</b> · {lbl}<br>Best: <b>{best['model_name']}</b> ({best[k]:.1f})<br>Cost: {fmt_money(best['cost_per_task'])}/task")
+        z_vals.append(z_row)
+        text_vals.append(t_row)
+        hover_vals.append(h_row)
+
+    lab_fig = go.Figure(
+        data=go.Heatmap(
+            z=z_vals,
+            x=cat_short,
+            y=prov_order[::-1],
+            text=text_vals,
+            texttemplate="%{text}",
+            textfont=dict(size=10, family="JetBrains Mono, monospace"),
+            customdata=hover_vals,
+            hovertemplate="%{customdata}<extra></extra>",
+            colorscale=[[0.0, "#18181c"], [0.45, "#1e3a5f"], [0.75, "#0d9488"], [1.0, "#f59e0b"]],
+            zmin=35,
+            zmax=95,
+            showscale=True,
+            colorbar=dict(title="Best", thickness=10, len=0.7, outlinewidth=0),
+        )
+    )
+    lab_fig = base_layout(lab_fig, height=420)
+    lab_fig.update_layout(
+        margin=dict(l=118, r=24, t=24, b=40),
+        xaxis=dict(side="top", gridcolor="rgba(0,0,0,0)"),
+        yaxis=dict(gridcolor="rgba(0,0,0,0)"),
+    )
+
+    # ------------------------------------------------------------------
+    # Dynamic Insight Banner for Tab 3
+    # ------------------------------------------------------------------
+    if not ill_df.empty:
+        most_verbose = ill_df.loc[ill_df["cost_to_list_ratio"].idxmax()]
+        most_eff = ill_df.loc[ill_df["score_per_10k_tok"].idxmax()]
+        top_lab = prov_order[0] if prov_order else "—"
+        illusion_insight = [
+            html.Span("TAKEAWAY", className="insight-tag"),
+            html.Span("Biggest list-price illusion: "),
+            html.Strong(f"{most_verbose['model_name']} (${most_verbose['blended_price_1m']:.2f}/1M list → {fmt_money(most_verbose['cost_per_task'])}/task, {most_verbose['avg_output_tokens']/1000:.0f}k tok)"),
+            html.Span(" · Most token-efficient: "),
+            html.Strong(f"{most_eff['model_name']} ({most_eff['score_per_10k_tok']:.1f} pts/10k tok)"),
+            html.Span(f" · Leading lab: "),
+            html.Strong(top_lab),
+        ]
+    else:
+        illusion_insight = [html.Span("TAKEAWAY", className="insight-tag"), html.Span("Insufficient pricing data in current filter.")]
+
+    return illusion_insight, illusion_fig, lab_fig, trend_fig
+
+
+@app.callback(
+    Output("download-csv", "data"),
+    Input("export-csv-btn", "n_clicks"),
+    [State(i.component_id, i.component_property) for i in FILTER_INPUTS] + [State("parcoords-brush-store", "data")],
+    prevent_initial_call=True,
+)
+def export_filtered_csv(_, release_id, access, providers, efforts, search_text, max_cost, max_time, brush_ranges):
+    rel_models, _, rel_meta = get_release_data(release_id)
+    dff = filter_dataframe(rel_models, access, providers, efforts, search_text, max_cost, max_time, brush_ranges)
+    filename = f"livebench_{rel_meta['release']}_filtered.csv"
+    return dcc.send_data_frame(dff.to_csv, filename, index=False)
+
+
+@app.callback(
+    Output("radar-model-select", "value", allow_duplicate=True),
     [
         Input("scatter-graph", "clickData"),
         Input("models-table", "active_cell"),
@@ -1366,10 +1970,12 @@ def sync_selection_to_radar(click_data, active_cell, selected_models, viewport_d
 
 @app.callback(
     [Output("radar-graph", "figure"), Output("radar-compare-strip", "children")],
-    Input("radar-model-select", "value"),
+    [Input("radar-model-select", "value"), Input("release-select", "value")],
 )
-def update_radar(selected_models):
-    categories = [SHORT_LABELS.get(k, CAT_LABELS[k]) for k in CAT_KEYS]
+def update_radar(selected_models, release_id):
+    rel_models, _, rel_meta = get_release_data(release_id)
+    rel_cat_keys = [c["key"] for c in rel_meta["categories"] if c["key"] in rel_models.columns]
+    categories = [SHORT_LABELS.get(k, c["label"]) for k, c in zip(rel_cat_keys, rel_meta["categories"])]
 
     fig = go.Figure()
     if not selected_models:
@@ -1382,11 +1988,11 @@ def update_radar(selected_models):
 
     chips = []
     for i, model_name in enumerate(selected_models[:4]):
-        row = df_models[df_models["model_name"] == model_name]
+        row = rel_models[rel_models["model_name"] == model_name]
         if row.empty:
             continue
         r = row.iloc[0]
-        vals = [r[c] for c in CAT_KEYS]
+        vals = [r[c] for c in rel_cat_keys]
         vals_closed = vals + [vals[0]]
         cats_closed = categories + [categories[0]]
         color = RADAR_PALETTE[i % len(RADAR_PALETTE)]
@@ -1461,31 +2067,58 @@ def update_radar(selected_models):
 
 
 @app.callback(
-    [Output("volume-label", "children"), Output("simulator-results-row", "children")],
+    [
+        Output("volume-label", "children"),
+        Output("simulator-results-row", "children"),
+        Output("simulator-router-box", "children"),
+    ],
     [
         Input("workload-profile", "value"),
         Input("volume-slider", "value"),
+        Input("sim-max-budget", "value"),
+        Input("sim-max-time", "value"),
+        Input("router-mode", "value"),
     ] + FILTER_INPUTS + [Input("parcoords-brush-store", "data")],
 )
 def update_workload_simulator(
-    profile_key, volume_tasks, access, providers, search_text, max_cost, max_time, brush_ranges
+    profile_key, volume_tasks, max_budget, max_sim_time, router_mode,
+    release_id, access, providers, efforts, search_text, max_cost, max_time, brush_ranges
 ):
     vol_label = f"{volume_tasks:,} tasks/mo"
-    dff = filter_dataframe(df_models, access, providers, search_text, max_cost, max_time, brush_ranges)
+    rel_models, _, _ = get_release_data(release_id)
+    dff = filter_dataframe(rel_models, access, providers, efforts, search_text, max_cost, max_time, brush_ranges)
 
     if dff.empty:
-        return vol_label, dbc.Col(html.Div("No models match current filters.", className="text-muted small"))
+        return vol_label, dbc.Col(html.Div("No models match current filters.", className="text-muted small")), ""
 
-    weights = WORKLOAD_PROFILES[profile_key]["weights"]
-    dff["weighted_score"] = sum(dff[col] * w for col, w in weights.items())
+    weights = {k: v for k, v in WORKLOAD_PROFILES[profile_key]["weights"].items() if k in dff.columns}
+    total_w = sum(weights.values()) or 1.0
+    weights = {k: v / total_w for k, v in weights.items()}
+
+    dff["weighted_score"] = sum(dff[col].fillna(0) * w for col, w in weights.items())
     dff["monthly_cost"] = dff["cost_per_task"] * volume_tasks
 
-    top5 = dff.sort_values("weighted_score", ascending=False).head(5).reset_index(drop=True)
+    # Apply optional Budget & Latency SLA guardrails
+    guarded = dff.copy()
+    if max_budget is not None and max_budget > 0:
+        guarded = guarded[guarded["monthly_cost"].notna() & (guarded["monthly_cost"] <= float(max_budget))]
+    if max_sim_time is not None and max_sim_time > 0:
+        guarded = guarded[guarded["time_per_task_min"].notna() & (guarded["time_per_task_min"] <= float(max_sim_time))]
+
+    if guarded.empty:
+        msg = html.Div(
+            "No models satisfy your Max $/Mo and Max Min/Task guardrails — try raising the cap or loosening filters.",
+            className="text-warning small py-2",
+        )
+        return vol_label, dbc.Col(msg), ""
+
+    top5 = guarded.sort_values("weighted_score", ascending=False).head(5).reset_index(drop=True)
 
     cards = []
     for idx, row in top5.iterrows():
         dot = "access-dot-closed" if row["access_type"] == "Closed API" else "access-dot-open"
         time_txt = f"{row['time_per_task_min']:.0f} min/task" if pd.notna(row["time_per_task_min"]) else "—"
+        cost_txt = f"~${row['monthly_cost']:,.0f}/mo" if pd.notna(row["monthly_cost"]) else "—/mo"
         cards.append(
             dbc.Col(
                 html.Div(
@@ -1500,7 +2133,7 @@ def update_workload_simulator(
                         html.Div(row["model_name"], className="rank-model text-truncate", title=row["model_name"]),
                         html.Div(f"{row['weighted_score']:.1f}", className="rank-score"),
                         html.Div(
-                            f"~${row['monthly_cost']:,.0f}/mo  ·  {time_txt}",
+                            f"{cost_txt}  ·  {time_txt}",
                             className="compare-chip-metrics",
                         ),
                     ],
@@ -1510,7 +2143,76 @@ def update_workload_simulator(
             )
         )
 
-    return vol_label, cards
+    # ------------------------------------------------------------------
+    # Best-of-Breed Hybrid Router (category-by-category routing)
+    # ------------------------------------------------------------------
+    routed_score = 0.0
+    routed_cost_mo = 0.0
+    route_pills = []
+    for cat_key, w in sorted(weights.items(), key=lambda kv: kv[1], reverse=True):
+        if w <= 0:
+            continue
+        sub = guarded.dropna(subset=[cat_key, "cost_per_task"])
+        if sub.empty:
+            continue
+        if router_mode == "value":
+            # Score per dollar (with slight preference for strong models: score^2 / cost)
+            eff_metric = (sub[cat_key] ** 2) / sub["cost_per_task"].clip(lower=0.01)
+            pick = sub.loc[eff_metric.idxmax()]
+        else:
+            pick = sub.loc[sub[cat_key].idxmax()]
+
+        routed_score += pick[cat_key] * w
+        routed_cost_mo += pick["cost_per_task"] * w * volume_tasks
+        route_pills.append(
+            html.Span(
+                [
+                    html.Span(f"{SHORT_LABELS.get(cat_key, cat_key)} ({int(round(w*100))}%)", className="router-pill-cat"),
+                    html.Span("→", className="text-muted"),
+                    html.Span(pick["model_name"], className="router-pill-model"),
+                    html.Span(f"{pick[cat_key]:.1f}", className="mono small text-secondary"),
+                ],
+                className="router-pill",
+            )
+        )
+
+    best_single = top5.iloc[0]
+    score_delta = routed_score - best_single["weighted_score"]
+    cost_delta = routed_cost_mo - best_single["monthly_cost"] if pd.notna(best_single["monthly_cost"]) else np.nan
+    cost_delta_txt = (
+        f"saves ${abs(cost_delta):,.0f}/mo" if pd.notna(cost_delta) and cost_delta < 0
+        else (f"+${cost_delta:,.0f}/mo" if pd.notna(cost_delta) else "")
+    )
+    mode_label = "Max Accuracy" if router_mode == "accuracy" else "Best Value"
+
+    router_box = html.Div(
+        [
+            html.Div(
+                [
+                    html.Div(
+                        [
+                            html.Span(f"HYBRID ROUTER · {mode_label.upper()}", className="insight-tag me-2"),
+                            html.Span(
+                                [
+                                    html.Strong(f"{routed_score:.1f} weighted score"),
+                                    html.Span(f" ({score_delta:+.1f} pts vs {best_single['model_name']})", className="text-secondary"),
+                                    html.Span("  ·  ", className="text-muted"),
+                                    html.Strong(f"~${routed_cost_mo:,.0f}/mo"),
+                                    html.Span(f" ({cost_delta_txt})" if cost_delta_txt else "", style={"color": "#10b981" if pd.notna(cost_delta) and cost_delta < 0 else "#a1a1aa"}),
+                                ],
+                                className="small",
+                            ),
+                        ],
+                        className="d-flex align-items-center flex-wrap gap-1 mb-2",
+                    ),
+                    html.Div(route_pills, className="d-flex flex-wrap gap-2"),
+                ]
+            )
+        ],
+        className="router-panel",
+    )
+
+    return vol_label, cards, router_box
 
 
 if __name__ == "__main__":

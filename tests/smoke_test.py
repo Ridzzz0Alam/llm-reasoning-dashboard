@@ -130,6 +130,18 @@ fire("parcoords empty", find("parcoords-graph.figure"), {("search-input", "value
 radar = next(d for d in deps if d["output"].startswith("..radar-graph"))
 fire("radar none selected", radar, {("radar-model-select", "value"): []})
 
+# 6. List Price Illusion, Lab Showdown, Effort filter, Simulator Guardrails, CSV Export, URL state.
+illusion = find("illusion-graph.figure")
+fire("illusion scatter", illusion, {("illusion-chart-mode", "value"): "scatter"})
+fire("illusion efficiency", illusion, {("illusion-chart-mode", "value"): "efficiency"})
+fire("illusion empty", illusion, {("search-input", "value"): "no-such-model-zzz"})
+fire("effort filter", main, {("effort-filter", "value"): [dashboard.ALL_EFFORTS[0]]})
+fire("sim guardrails", sim, {("sim-max-budget", "value"): 1500, ("sim-max-time", "value"): 30, ("router-mode", "value"): "value"})
+fire("sim guardrails empty", sim, {("sim-max-budget", "value"): 1, ("sim-max-time", "value"): 1})
+fire("csv export", find("download-csv.data"), {("export-csv-btn", "n_clicks"): 1}, ["export-csv-btn.n_clicks"])
+fire("url hydrate", find("workspace-tabs.active_tab"), {("url", "search"): "?access=Open+Weights&tab=tab-illusion"})
+fire("url sync", find("url.search"), {("access-filter", "value"): "Open Weights", ("workspace-tabs", "active_tab"): "tab-illusion"})
+
 print(f"Data: LiveBench {dashboard.RELEASE_DATE}, {len(dashboard.df_models)} models")
 print(f"{passed} callback calls passed, {len(failures)} failed")
 for failure in failures:
