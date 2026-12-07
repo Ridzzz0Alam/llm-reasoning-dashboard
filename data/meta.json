@@ -1,0 +1,45 @@
+{
+ "source": "LiveBench (livebench.ai)",
+ "release": "20261106",
+ "release_date": "2026-11-06",
+ "fetched_at": "2026-12-07T21:20:48+00:00",
+ "n_models": 45,
+ "categories": [
+  {
+   "key": "long_agentic",
+   "label": "Long Agentic",
+   "weight": 2.0
+  },
+  {
+   "key": "reasoning",
+   "label": "Reasoning",
+   "weight": 1.0
+  },
+  {
+   "key": "coding",
+   "label": "Coding",
+   "weight": 1.5
+  },
+  {
+   "key": "browser",
+   "label": "Browser",
+   "weight": 1.0
+  },
+  {
+   "key": "data_analysis",
+   "label": "Data Analysis",
+   "weight": 1.0
+  },
+  {
+   "key": "research",
+   "label": "Research",
+   "weight": 1.0
+  },
+  {
+   "key": "design",
+   "label": "Design",
+   "weight": 1.5
+  }
+ ],
+ "missing_metadata": []
+}

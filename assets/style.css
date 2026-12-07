@@ -1,0 +1,599 @@
+/* ==========================================================================
+   LLM Reasoning & Test-Time Compute — Editorial Dark UI
+   Inspired by Linear, Vercel Analytics, and Artificial Analysis
+   ========================================================================== */
+
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap');
+
+:root {
+    --bg-canvas: #09090b;
+    --bg-surface: #111114;
+    --bg-elevated: #18181c;
+    --bg-hover: #1f1f25;
+
+    --border-subtle: #222228;
+    --border-strong: #32323c;
+
+    --text-primary: #f4f4f5;
+    --text-secondary: #a1a1aa;
+    --text-muted: #71717a;
+
+    --accent-reasoning: #f59e0b;
+    --accent-standard: #38bdf8;
+    --accent-pareto: #10b981;
+    --accent-tax: #f43f5e;
+    --accent-focus: #e4e4e7;
+
+    --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+    --radius-sm: 6px;
+    --radius-md: 10px;
+    --radius-lg: 12px;
+}
+
+* {
+    box-sizing: border-box;
+}
+
+body {
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    overflow-x: hidden;
+    margin: 0;
+}
+
+.mono {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+}
+
+/* ==========================================================================
+   Top Navigation Header
+   ========================================================================== */
+.app-topbar {
+    border-bottom: 1px solid var(--border-subtle);
+    background-color: rgba(9, 9, 11, 0.92);
+    backdrop-filter: blur(8px);
+    position: sticky;
+    top: 0;
+    z-index: 100;
+    padding: 14px 0;
+}
+
+.brand-mark {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.brand-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background-color: var(--accent-reasoning);
+    display: inline-block;
+}
+
+.brand-title {
+    font-size: 1.05rem;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    color: var(--text-primary);
+    margin: 0;
+}
+
+.brand-subtitle {
+    font-size: 0.78rem;
+    color: var(--text-muted);
+    margin: 2px 0 0 0;
+}
+
+/* Ghost & Preset Buttons */
+.btn-ghost {
+    background-color: transparent !important;
+    border: 1px solid var(--border-subtle) !important;
+    color: var(--text-secondary) !important;
+    font-size: 0.78rem !important;
+    font-weight: 500 !important;
+    padding: 5px 11px !important;
+    border-radius: var(--radius-sm) !important;
+    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.btn-ghost:hover {
+    background-color: var(--bg-elevated) !important;
+    border-color: var(--border-strong) !important;
+    color: var(--text-primary) !important;
+}
+
+.preset-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+}
+
+.preset-label {
+    font-size: 0.72rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--text-muted);
+    margin-right: 4px;
+}
+
+.btn-preset {
+    background-color: var(--bg-surface) !important;
+    border: 1px solid var(--border-subtle) !important;
+    color: var(--text-secondary) !important;
+    font-size: 0.76rem !important;
+    font-weight: 500 !important;
+    padding: 4px 10px !important;
+    border-radius: 999px !important;
+    transition: all 0.15s ease;
+}
+
+.btn-preset:hover {
+    background-color: var(--bg-elevated) !important;
+    border-color: var(--border-strong) !important;
+    color: var(--text-primary) !important;
+}
+
+.btn-preset-active {
+    background-color: #f4f4f5 !important;
+    border-color: #f4f4f5 !important;
+    color: #09090b !important;
+    font-weight: 600 !important;
+}
+
+/* ==========================================================================
+   Surfaces & Cards
+   ========================================================================== */
+.surface-card {
+    background-color: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-lg);
+    padding: 18px 20px;
+    transition: border-color 0.15s ease;
+}
+
+.surface-card:hover {
+    border-color: var(--border-strong);
+}
+
+.filter-panel {
+    background-color: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-lg);
+    padding: 14px 18px;
+}
+
+.panel-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 12px;
+    margin-bottom: 12px;
+    flex-wrap: wrap;
+}
+
+.panel-title {
+    font-size: 0.94rem;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    color: var(--text-primary);
+    margin: 0;
+}
+
+.panel-subtitle {
+    font-size: 0.78rem;
+    color: var(--text-muted);
+    margin: 2px 0 0 0;
+}
+
+/* ==========================================================================
+   KPI Strip
+   ========================================================================== */
+.kpi-tile {
+    background-color: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    padding: 14px 16px;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+}
+
+.kpi-tile-amber {
+    border-top: 2px solid var(--accent-reasoning);
+}
+
+.kpi-tile-sky {
+    border-top: 2px solid var(--accent-standard);
+}
+
+.kpi-tile-emerald {
+    border-top: 2px solid var(--accent-pareto);
+}
+
+.kpi-tile-rose {
+    border-top: 2px solid var(--accent-tax);
+}
+
+.kpi-label {
+    font-size: 0.7rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.07em;
+    color: var(--text-muted);
+}
+
+.kpi-value {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    font-size: 1.5rem;
+    font-weight: 600;
+    letter-spacing: -0.03em;
+    color: var(--text-primary);
+    margin: 6px 0 3px 0;
+    line-height: 1.1;
+}
+
+.kpi-meta {
+    font-size: 0.76rem;
+    color: var(--text-secondary);
+}
+
+/* ==========================================================================
+   Status Pills & Badges
+   ========================================================================== */
+.status-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 9px;
+    border-radius: 999px;
+    font-family: var(--font-mono);
+    font-size: 0.72rem;
+    font-weight: 500;
+    background-color: var(--bg-elevated);
+    border: 1px solid var(--border-subtle);
+    color: var(--text-secondary);
+}
+
+.status-pill-active {
+    background-color: rgba(245, 158, 11, 0.12);
+    border-color: rgba(245, 158, 11, 0.35);
+    color: #fbbf24;
+}
+
+.tier-dot-r {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background-color: var(--accent-reasoning);
+    display: inline-block;
+}
+
+.tier-dot-s {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background-color: var(--accent-standard);
+    display: inline-block;
+}
+
+/* Access-type dots (Closed API = amber, Open Weights = sky) */
+.access-dot-closed,
+.access-dot-open {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    display: inline-block;
+}
+
+.access-dot-closed {
+    background-color: var(--accent-reasoning);
+}
+
+.access-dot-open {
+    background-color: var(--accent-standard);
+}
+
+/* ==========================================================================
+   Tabs (Clean Editorial Underline Style)
+   ========================================================================== */
+.nav-tabs {
+    border-bottom: 1px solid var(--border-subtle) !important;
+    gap: 4px;
+    margin-bottom: 16px;
+}
+
+.nav-tabs .nav-link {
+    background-color: transparent !important;
+    border: none !important;
+    border-bottom: 2px solid transparent !important;
+    color: var(--text-muted) !important;
+    font-size: 0.84rem !important;
+    font-weight: 500 !important;
+    padding: 9px 14px !important;
+    border-radius: 0 !important;
+    transition: color 0.15s ease, border-color 0.15s ease;
+}
+
+.nav-tabs .nav-link:hover {
+    color: var(--text-primary) !important;
+}
+
+.nav-tabs .nav-link.active {
+    color: var(--text-primary) !important;
+    border-bottom: 2px solid var(--accent-reasoning) !important;
+    font-weight: 600 !important;
+}
+
+/* ==========================================================================
+   Form Controls, Inputs, Segmented Radios, Dropdowns, Sliders
+   ========================================================================== */
+.control-label {
+    font-size: 0.7rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--text-muted);
+    margin-bottom: 5px;
+    display: block;
+}
+
+.editorial-input {
+    background-color: var(--bg-elevated) !important;
+    border: 1px solid var(--border-subtle) !important;
+    color: var(--text-primary) !important;
+    border-radius: var(--radius-sm) !important;
+    font-size: 0.82rem !important;
+    padding: 6px 10px !important;
+    height: 34px;
+}
+
+.editorial-input::placeholder {
+    color: var(--text-muted) !important;
+}
+
+.editorial-input:focus {
+    border-color: var(--border-strong) !important;
+    box-shadow: 0 0 0 2px rgba(244, 244, 245, 0.08) !important;
+}
+
+/* Segmented Radio Group */
+.segmented-control {
+    display: inline-flex;
+    background-color: var(--bg-elevated);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    padding: 2px;
+    width: 100%;
+}
+
+.segmented-control .form-check {
+    margin: 0 !important;
+    padding: 0 !important;
+    flex: 1;
+}
+
+.segmented-control .form-check-input {
+    display: none;
+}
+
+.segmented-control .form-check-label {
+    display: block;
+    text-align: center;
+    padding: 5px 8px;
+    font-size: 0.76rem;
+    font-weight: 500;
+    color: var(--text-secondary);
+    border-radius: 4px;
+    cursor: pointer;
+    transition: all 0.15s ease;
+    white-space: nowrap;
+}
+
+.segmented-control .form-check-input:checked + .form-check-label {
+    background-color: #27272f;
+    color: var(--text-primary);
+    font-weight: 600;
+}
+
+/* Dash React-Select Dropdowns */
+.Select-control {
+    background-color: var(--bg-elevated) !important;
+    border: 1px solid var(--border-subtle) !important;
+    color: var(--text-primary) !important;
+    border-radius: var(--radius-sm) !important;
+    min-height: 34px !important;
+    font-size: 0.82rem !important;
+}
+
+.Select-menu-outer {
+    background-color: var(--bg-elevated) !important;
+    border: 1px solid var(--border-strong) !important;
+    border-radius: var(--radius-sm) !important;
+    color: var(--text-primary) !important;
+    z-index: 200 !important;
+}
+
+.Select-value-label,
+.Select-placeholder,
+.Select-input > input {
+    color: var(--text-primary) !important;
+    font-size: 0.8rem !important;
+}
+
+.Select-placeholder {
+    color: var(--text-muted) !important;
+}
+
+.VirtualizedSelectOption {
+    background-color: var(--bg-elevated) !important;
+    color: var(--text-secondary) !important;
+    font-size: 0.8rem !important;
+}
+
+.VirtualizedSelectFocusedOption {
+    background-color: var(--bg-hover) !important;
+    color: var(--text-primary) !important;
+}
+
+.Select--multi .Select-value {
+    background-color: #27272f !important;
+    border: 1px solid var(--border-strong) !important;
+    color: var(--text-primary) !important;
+    border-radius: 4px !important;
+    font-size: 0.75rem !important;
+}
+
+.Select--multi .Select-value-icon {
+    border-right-color: var(--border-subtle) !important;
+}
+
+/* Sliders */
+.rc-slider-rail {
+    background-color: #27272f !important;
+    height: 4px !important;
+}
+
+.rc-slider-track {
+    background-color: var(--accent-reasoning) !important;
+    height: 4px !important;
+}
+
+.rc-slider-handle {
+    border: 2px solid var(--accent-reasoning) !important;
+    background-color: var(--bg-canvas) !important;
+    width: 14px !important;
+    height: 14px !important;
+    margin-top: -5px !important;
+}
+
+.rc-slider-handle:focus,
+.rc-slider-handle:active {
+    box-shadow: 0 0 0 4px rgba(245, 158, 11, 0.2) !important;
+}
+
+.rc-slider-mark-text {
+    color: var(--text-muted) !important;
+    font-family: var(--font-mono);
+    font-size: 0.68rem !important;
+}
+
+/* Switch / Checkbox */
+.form-check-input:checked {
+    background-color: var(--accent-reasoning) !important;
+    border-color: var(--accent-reasoning) !important;
+}
+
+/* ==========================================================================
+   Model Quick-Compare Strip & Simulator Cards
+   ========================================================================== */
+.compare-chip {
+    background-color: var(--bg-elevated);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    padding: 8px 10px;
+    font-size: 0.76rem;
+}
+
+.compare-chip-name {
+    font-weight: 600;
+    color: var(--text-primary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.compare-chip-metrics {
+    font-family: var(--font-mono);
+    font-size: 0.71rem;
+    color: var(--text-secondary);
+    margin-top: 3px;
+}
+
+.rank-card {
+    background-color: var(--bg-elevated);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    padding: 12px 14px;
+    height: 100%;
+    transition: border-color 0.15s ease;
+}
+
+.rank-card-top {
+    border-color: rgba(16, 185, 129, 0.45);
+}
+
+.rank-number {
+    font-family: var(--font-mono);
+    font-size: 0.72rem;
+    font-weight: 600;
+    color: var(--text-muted);
+}
+
+.rank-model {
+    font-size: 0.86rem;
+    font-weight: 600;
+    color: var(--text-primary);
+    margin: 2px 0;
+}
+
+.rank-score {
+    font-family: var(--font-mono);
+    font-size: 1.15rem;
+    font-weight: 600;
+    color: var(--accent-pareto);
+}
+
+/* ==========================================================================
+   Modal Overrides
+   ========================================================================== */
+.modal-content {
+    background-color: var(--bg-surface) !important;
+    border: 1px solid var(--border-strong) !important;
+    border-radius: var(--radius-lg) !important;
+    color: var(--text-primary) !important;
+}
+
+.modal-header,
+.modal-footer {
+    border-color: var(--border-subtle) !important;
+}
+
+/* ==========================================================================
+   DataTable Refinements
+   ========================================================================== */
+.dash-table-container .dash-spreadsheet-container .dash-spreadsheet-inner table {
+    border-collapse: collapse;
+}
+
+.dash-table-container .previous-next-container button {
+    background-color: var(--bg-elevated) !important;
+    color: var(--text-secondary) !important;
+    border: 1px solid var(--border-subtle) !important;
+    border-radius: 4px !important;
+    padding: 2px 8px !important;
+}
+
+.dash-table-container .previous-next-container .current-page {
+    background-color: var(--bg-elevated) !important;
+    color: var(--text-primary) !important;
+}
+
+.app-footer {
+    border-top: 1px solid var(--border-subtle);
+    padding: 18px 0 28px 0;
+    margin-top: 24px;
+    font-size: 0.76rem;
+    color: var(--text-muted);
+}
