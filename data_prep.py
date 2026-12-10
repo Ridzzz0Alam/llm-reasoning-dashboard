@@ -22,6 +22,7 @@ import json
 import os
 import re
 import sys
+import urllib.error
 import urllib.request
 from datetime import datetime, timezone
 
@@ -36,7 +37,11 @@ PROCESSED_MODELS_PATH = os.path.join(DATA_DIR, "processed_models.csv")
 PROCESSED_CATS_PATH = os.path.join(DATA_DIR, "processed_categories.csv")
 
 LIVEBENCH_URL = "https://livebench.ai"
-RELEASE_FILES = ["table.csv", "categories.json", "cost.csv", "llm_time.csv"]
+# Scores and categories are needed to build a release; cost and timing data are
+# missing from some older releases, so the dashboard treats them as optional.
+REQUIRED_FILES = ["table.csv", "categories.json"]
+OPTIONAL_FILES = ["cost.csv", "llm_time.csv"]
+RELEASE_FILES = REQUIRED_FILES + OPTIONAL_FILES
 USER_AGENT = "Mozilla/5.0 (compatible; llm-reasoning-dashboard/2.0)"
 
 # LiveBench averages inference time over the agentic categories only.
@@ -121,11 +126,20 @@ def fetch_release(release: str | None = None) -> str:
 
     for name in RELEASE_FILES:
         url = f"{LIVEBENCH_URL}/data/{release}/{name}"
+        path = os.path.join(out_dir, name)
         print(f"  downloading {url}")
-        content = _get(url)
-        if content.lstrip().startswith(b"<"):
-            raise RuntimeError(f"{url} returned HTML, not data (release '{release}' may not exist).")
-        with open(os.path.join(out_dir, name), "wb") as f:
+        try:
+            content = _get(url)
+            if content.lstrip().startswith(b"<"):
+                raise RuntimeError(f"{url} returned HTML, not data (release '{release}' may not exist).")
+        except (urllib.error.HTTPError, RuntimeError) as exc:
+            if name in REQUIRED_FILES:
+                raise
+            print(f"  {name} not available for {release} ({exc}); continuing without it.")
+            if os.path.exists(path):
+                os.remove(path)  # don't keep a stale copy from an earlier fetch
+            continue
+        with open(path, "wb") as f:
             f.write(content)
 
     model_ids = pd.read_csv(os.path.join(out_dir, "table.csv"))["model"].tolist()
@@ -139,13 +153,18 @@ def fetch_release(release: str | None = None) -> str:
 
 
 def list_cached_releases() -> list[str]:
-    """Return all cached release ids in data/raw/, sorted newest first."""
+    """Return all cached release ids in data/raw/, sorted newest first.
+
+    A release counts as cached once its required files and model_meta.json exist.
+    fetch_release writes model_meta.json after the downloads, so a folder left
+    half-written by a failed fetch is skipped. cost.csv and llm_time.csv are optional.
+    """
     if not os.path.isdir(RAW_DIR):
         return []
     releases = [
         d.split("_", 1)[1] for d in os.listdir(RAW_DIR)
         if d.startswith("livebench_")
-        and all(os.path.exists(os.path.join(RAW_DIR, d, f)) for f in RELEASE_FILES)
+        and all(os.path.exists(os.path.join(RAW_DIR, d, f)) for f in REQUIRED_FILES + ["model_meta.json"])
     ]
     return sorted(releases, reverse=True)
 
@@ -182,8 +201,11 @@ def release_label(release: str) -> str:
 def build_from_raw(release: str, write_outputs: bool = True):
     raw = os.path.join(RAW_DIR, f"livebench_{release}")
     scores = pd.read_csv(os.path.join(raw, "table.csv"))
-    cost = pd.read_csv(os.path.join(raw, "cost.csv"))
-    times = pd.read_csv(os.path.join(raw, "llm_time.csv"))
+    # Optional files: older releases lack them, and their metrics are then NaN.
+    cost_path = os.path.join(raw, "cost.csv")
+    time_path = os.path.join(raw, "llm_time.csv")
+    cost = pd.read_csv(cost_path) if os.path.exists(cost_path) else pd.DataFrame(columns=["model"])
+    times = pd.read_csv(time_path) if os.path.exists(time_path) else pd.DataFrame(columns=["model"])
     with open(os.path.join(raw, "categories.json"), encoding="utf-8") as f:
         categories = json.load(f)
     meta_path = os.path.join(raw, "model_meta.json")
@@ -233,20 +255,23 @@ def build_from_raw(release: str, write_outputs: bool = True):
     cost_cats = [col for col in cat_cols if col in c.columns and f"nq_{col}" in c.columns]
     total_q = c[[f"nq_{col}" for col in cost_cats]].sum(axis=1)
     cost_df = pd.DataFrame(index=c.index)
-    cost_df["cost_per_task"] = c[cost_cats].sum(axis=1) / total_q
+    cost_df["cost_per_task"] = (c[cost_cats].sum(axis=1) / total_q) if cost_cats else np.nan
     for col in cost_cats:
         # Each category's share of cost_per_task (these sum to cost_per_task).
         cost_df[f"cost_share_{col}"] = c[col] / total_q
-    cost_df["input_price_1m"] = c["input_price_per_million"]
-    cost_df["output_price_1m"] = c["output_price_per_million"]
-    cost_df["avg_output_tokens"] = c["avg_output_tokens"]
+    for src, dst in [
+        ("input_price_per_million", "input_price_1m"),
+        ("output_price_per_million", "output_price_1m"),
+        ("avg_output_tokens", "avg_output_tokens"),
+    ]:
+        cost_df[dst] = c[src] if src in c.columns else np.nan
     df = df.merge(cost_df, left_on="model_id", right_index=True, how="left")
 
     # Inference time per task: mean over agentic categories with data, in minutes.
     t = times.rename(columns={"model": "model_id"}).set_index("model_id")
     agentic = [col for col in AGENTIC_CATEGORIES if col in t.columns]
     time_df = pd.DataFrame(index=t.index)
-    time_df["time_per_task_min"] = t[agentic].mean(axis=1, skipna=True) / 60.0
+    time_df["time_per_task_min"] = (t[agentic].mean(axis=1, skipna=True) / 60.0) if agentic else np.nan
     df = df.merge(time_df, left_on="model_id", right_index=True, how="left")
 
     # Derived metrics.
@@ -294,6 +319,8 @@ def build_from_raw(release: str, write_outputs: bool = True):
         "n_models": int(len(df)),
         "categories": [{"key": col, "label": labels[col], "weight": cat_weights[col]} for col in cat_cols],
         "missing_metadata": sorted(set(df["model_id"]) - set(model_meta)),
+        "has_cost": bool(df["cost_per_task"].notna().any()),
+        "has_time": bool(df["time_per_task_min"].notna().any()),
     }
     if write_outputs:
         with open(META_PATH, "w", encoding="utf-8") as f:

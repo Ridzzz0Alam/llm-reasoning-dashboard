@@ -93,23 +93,15 @@ WORKLOAD_PROFILES = {
     },
 }
 
-ALL_PROVIDERS = sorted(df_models["provider"].unique())
-ALL_EFFORTS = sorted([e for e in df_models["effort"].dropna().unique() if str(e).strip() not in ("", "—")])
-ALL_MODEL_NAMES = df_models["model_name"].tolist()
-MAX_COST_CEIL = float(np.ceil(df_models["cost_per_task"].max()))
-MAX_TIME_CEIL = int(np.ceil(df_models["time_per_task_min"].max() / 10.0) * 10)
-# Preset thresholds come from the data: the cheapest / fastest third of models.
-BUDGET_COST = round(float(df_models["cost_per_task"].quantile(1 / 3)), 2)
-FAST_TIME = float(np.ceil(df_models["time_per_task_min"].quantile(1 / 3)))
-
-
-def _default_radar_models():
+def _default_radar_models(models):
     """Top model overall, top open-weight model, and the cheapest cost-frontier model."""
-    picks = [df_models.iloc[0]["model_name"]]
-    open_df = df_models[df_models["access_type"] == "Open Weights"]
-    if not open_df.empty:
+    if models.empty:
+        return []
+    picks = [models.iloc[0]["model_name"]]
+    open_df = models[models["access_type"] == "Open Weights"]
+    if not open_df.empty and open_df.iloc[0]["model_name"] not in picks:
         picks.append(open_df.iloc[0]["model_name"])
-    frontier = df_models[df_models["pareto_cost"]].sort_values("cost_per_task")
+    frontier = models[models["pareto_cost"].astype(bool)].sort_values("cost_per_task")
     for name in frontier["model_name"]:
         if name not in picks:
             picks.append(name)
@@ -117,7 +109,66 @@ def _default_radar_models():
     return picks
 
 
-DEFAULT_RADAR_MODELS = _default_radar_models()
+# Fallback slider limits for a release with no cost or time data at all.
+FALLBACK_COST_CEIL = 1.0
+FALLBACK_TIME_CEIL = 60
+
+
+def _release_controls(release_id):
+    """Filter options, slider limits and preset thresholds for one release."""
+    rel_models, _, _ = get_release_data(release_id)
+    cost = rel_models["cost_per_task"].dropna()
+    time_min = rel_models["time_per_task_min"].dropna()
+    max_cost = float(np.ceil(cost.max())) if not cost.empty else FALLBACK_COST_CEIL
+    max_time = int(np.ceil(time_min.max() / 10.0) * 10) if not time_min.empty else FALLBACK_TIME_CEIL
+    return {
+        "providers": sorted(rel_models["provider"].unique()),
+        "efforts": sorted(
+            [e for e in rel_models["effort"].dropna().unique() if str(e).strip() not in ("", "—")]
+        ),
+        "model_names": rel_models["model_name"].tolist(),
+        "max_cost": max(max_cost, 0.5),
+        "max_time": max(max_time, 10),
+        # Preset thresholds come from the data: the cheapest / fastest third of models.
+        "budget_cost": round(float(cost.quantile(1 / 3)), 2) if not cost.empty else max_cost,
+        "fast_time": float(np.ceil(time_min.quantile(1 / 3))) if not time_min.empty else float(max_time),
+        "has_time": not time_min.empty,
+        "radar_defaults": _default_radar_models(rel_models),
+    }
+
+
+RELEASE_CONTROLS = {rel: _release_controls(rel) for rel in RELEASE_CACHE}
+
+
+def get_release_controls(release_id=None):
+    return RELEASE_CONTROLS.get(release_id) or RELEASE_CONTROLS[DEFAULT_RELEASE]
+
+
+def cost_marks(ceil):
+    return {v: f"${v:g}" for v in sorted({0.1, round(ceil / 2), ceil}) if v <= ceil}
+
+
+def time_marks(ceil):
+    return {v: f"{v}m" for v in sorted({5, 30, 60, ceil}) if v <= ceil}
+
+
+def fast_label(ctrl):
+    return f"Fast (≤ {ctrl['fast_time']:g} min/task)" if ctrl["has_time"] else "Fast (no time data)"
+
+
+def budget_label(ctrl):
+    return f"Budget (≤ ${ctrl['budget_cost']:g}/task)"
+
+
+_DEFAULT_CTRL = get_release_controls(DEFAULT_RELEASE)
+ALL_PROVIDERS = _DEFAULT_CTRL["providers"]
+ALL_EFFORTS = _DEFAULT_CTRL["efforts"]
+ALL_MODEL_NAMES = _DEFAULT_CTRL["model_names"]
+MAX_COST_CEIL = _DEFAULT_CTRL["max_cost"]
+MAX_TIME_CEIL = _DEFAULT_CTRL["max_time"]
+BUDGET_COST = _DEFAULT_CTRL["budget_cost"]
+FAST_TIME = _DEFAULT_CTRL["fast_time"]
+DEFAULT_RADAR_MODELS = _DEFAULT_CTRL["radar_defaults"]
 
 app = Dash(
     __name__,
@@ -344,8 +395,8 @@ app.layout = html.Div(
                         dbc.Button("All Models", id="preset-all", className="btn-preset btn-preset-active"),
                         dbc.Button("Closed APIs", id="preset-closed", className="btn-preset"),
                         dbc.Button("Open Weights", id="preset-open", className="btn-preset"),
-                        dbc.Button(f"Fast (≤ {FAST_TIME:g} min/task)", id="preset-fast", className="btn-preset"),
-                        dbc.Button(f"Budget (≤ ${BUDGET_COST:g}/task)", id="preset-budget", className="btn-preset"),
+                        dbc.Button(fast_label(_DEFAULT_CTRL), id="preset-fast", className="btn-preset"),
+                        dbc.Button(budget_label(_DEFAULT_CTRL), id="preset-budget", className="btn-preset"),
                         html.Span(id="active-brush-indicator", className="ms-auto"),
                     ],
                     className="preset-bar mt-3 mb-2",
@@ -425,10 +476,7 @@ app.layout = html.Div(
                                         max=MAX_COST_CEIL,
                                         step=0.05,
                                         value=MAX_COST_CEIL,
-                                        marks={
-                                            v: f"${v:g}"
-                                            for v in sorted({0.1, round(MAX_COST_CEIL / 2), MAX_COST_CEIL})
-                                        },
+                                        marks=cost_marks(MAX_COST_CEIL),
                                     ),
                                 ],
                                 lg=2, md=4, sm=6, className="mb-2 mb-lg-0",
@@ -448,7 +496,7 @@ app.layout = html.Div(
                                         max=MAX_TIME_CEIL,
                                         step=1,
                                         value=MAX_TIME_CEIL,
-                                        marks={5: "5m", 30: "30m", 60: "60m", MAX_TIME_CEIL: f"{MAX_TIME_CEIL}m"},
+                                        marks=time_marks(MAX_TIME_CEIL),
                                     ),
                                 ],
                                 lg=2, md=4, sm=6,
@@ -731,7 +779,7 @@ app.layout = html.Div(
                                                     [
                                                         html.H2("Multi-Release Progress Over Time", className="panel-title"),
                                                         html.P(
-                                                            "Tracks top Closed API, top Open Weights, and median cost across cached LiveBench releases.",
+                                                            "Tracks the top overall score of Closed API and Open Weights models across cached LiveBench releases.",
                                                             className="panel-subtitle",
                                                         ),
                                                     ]
@@ -1060,12 +1108,13 @@ def hydrate_from_url(_, search):
 
     rel = params.get("release", [None])[0]
     rel_out = rel if rel in RELEASE_CACHE else no_update
+    ctrl = get_release_controls(rel)
 
     acc = params.get("access", [None])[0]
     acc_out = acc if acc in ("All", "Open Weights", "Closed API") else no_update
 
     eff_raw = params.get("effort", [None])[0]
-    eff_out = [e for e in eff_raw.split(",") if e in ALL_EFFORTS] if eff_raw else no_update
+    eff_out = [e for e in eff_raw.split(",") if e in ctrl["efforts"]] if eff_raw else no_update
 
     q = params.get("q", [None])[0]
     q_out = q if q is not None else no_update
@@ -1074,7 +1123,7 @@ def hydrate_from_url(_, search):
     tab_out = tab if tab in ("tab-frontier", "tab-gap", "tab-illusion", "tab-simulator") else no_update
 
     models_raw = params.get("models", [None])[0]
-    models_out = [m for m in models_raw.split("|") if m in ALL_MODEL_NAMES][:4] if models_raw else no_update
+    models_out = [m for m in models_raw.split("|") if m in ctrl["model_names"]][:4] if models_raw else no_update
 
     return rel_out, acc_out, eff_out, q_out, tab_out, models_out
 
@@ -1104,7 +1153,7 @@ def sync_state_to_url(release_id, access, efforts, search_text, active_tab, rada
         params["q"] = search_text.strip()
     if active_tab and active_tab != "tab-frontier":
         params["tab"] = active_tab
-    if radar_models and list(radar_models) != list(DEFAULT_RADAR_MODELS):
+    if radar_models and list(radar_models) != list(get_release_controls(release_id)["radar_defaults"]):
         params["models"] = "|".join(radar_models[:4])
     return ("?" + urlencode(params)) if params else ""
 
@@ -1139,19 +1188,86 @@ def toggle_modal(open_clicks, close_clicks, is_open):
         Input("preset-fast", "n_clicks"),
         Input("preset-budget", "n_clicks"),
     ],
+    State("release-select", "value"),
     prevent_initial_call=True,
 )
-def apply_preset_or_reset(*_):
+def apply_preset_or_reset(*args):
     trigger = ctx.triggered_id
+    ctrl = get_release_controls(args[-1])
+    max_cost, max_time = ctrl["max_cost"], ctrl["max_time"]
     if trigger == "preset-closed":
-        return "", "Closed API", [], [], MAX_COST_CEIL, MAX_TIME_CEIL, {}, "closed"
+        return "", "Closed API", [], [], max_cost, max_time, {}, "closed"
     if trigger == "preset-open":
-        return "", "Open Weights", [], [], MAX_COST_CEIL, MAX_TIME_CEIL, {}, "open"
+        return "", "Open Weights", [], [], max_cost, max_time, {}, "open"
     if trigger == "preset-fast":
-        return "", "All", [], [], MAX_COST_CEIL, FAST_TIME, {}, "fast"
+        return "", "All", [], [], max_cost, ctrl["fast_time"], {}, "fast"
     if trigger == "preset-budget":
-        return "", "All", [], [], BUDGET_COST, MAX_TIME_CEIL, {}, "budget"
-    return "", "All", [], [], MAX_COST_CEIL, MAX_TIME_CEIL, {}, "all"
+        return "", "All", [], [], ctrl["budget_cost"], max_time, {}, "budget"
+    return "", "All", [], [], max_cost, max_time, {}, "all"
+
+
+@app.callback(
+    [
+        Output("provider-filter", "options"),
+        Output("provider-filter", "value", allow_duplicate=True),
+        Output("effort-filter", "options"),
+        Output("effort-filter", "value", allow_duplicate=True),
+        Output("radar-model-select", "options"),
+        Output("radar-model-select", "value", allow_duplicate=True),
+        Output("cost-slider", "max"),
+        Output("cost-slider", "marks"),
+        Output("cost-slider", "value", allow_duplicate=True),
+        Output("time-slider", "max"),
+        Output("time-slider", "marks"),
+        Output("time-slider", "value", allow_duplicate=True),
+        Output("preset-fast", "children"),
+        Output("preset-budget", "children"),
+    ],
+    Input("release-select", "value"),
+    [
+        State("provider-filter", "value"),
+        State("effort-filter", "value"),
+        State("radar-model-select", "value"),
+        State("cost-slider", "value"),
+        State("cost-slider", "max"),
+        State("time-slider", "value"),
+        State("time-slider", "max"),
+    ],
+    prevent_initial_call=True,
+)
+def sync_controls_to_release(release_id, providers, efforts, radar_models, cost_val, cost_max, time_val, time_max):
+    """Rebuild release-specific options and slider limits when the release changes.
+
+    Selections that still exist in the new release are kept. A slider that was at
+    its maximum ("no cap") stays at the new maximum; otherwise it is clamped.
+    """
+    ctrl = get_release_controls(release_id)
+
+    providers_out = [p for p in (providers or []) if p in ctrl["providers"]]
+    efforts_out = [e for e in (efforts or []) if e in ctrl["efforts"]]
+    radar_out = [m for m in (radar_models or []) if m in ctrl["model_names"]][:4] or ctrl["radar_defaults"]
+
+    def rescale(val, old_max, new_max):
+        if val is None or old_max is None or val >= old_max:
+            return new_max
+        return min(val, new_max)
+
+    return (
+        [{"label": p, "value": p} for p in ctrl["providers"]],
+        providers_out,
+        [{"label": e, "value": e} for e in ctrl["efforts"]],
+        efforts_out,
+        [{"label": m, "value": m} for m in ctrl["model_names"]],
+        radar_out,
+        ctrl["max_cost"],
+        cost_marks(ctrl["max_cost"]),
+        rescale(cost_val, cost_max, ctrl["max_cost"]),
+        ctrl["max_time"],
+        time_marks(ctrl["max_time"]),
+        rescale(time_val, time_max, ctrl["max_time"]),
+        fast_label(ctrl),
+        budget_label(ctrl),
+    )
 
 
 @app.callback(

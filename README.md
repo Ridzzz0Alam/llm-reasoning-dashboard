@@ -37,5 +37,6 @@ python app.py                      # launches at http://127.0.0.1:8050
 `data_prep.py` options:
 - `--release 20261106` fetches a specific release (YYYYMMDD).
 - `--offline` rebuilds from the cached raw data without any network access.
+- `--history 3` also caches the 3 newest releases, so you can switch between them in the release dropdown and see the trend chart. Older releases may lack timing data, in which case time metrics are blank for them.
 
 Re-run `python data_prep.py` whenever you want the latest data, then restart `app.py`.

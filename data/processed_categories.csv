@@ -16,6 +16,7 @@ Qwen4-Max,Alibaba,Closed API,0.5071,34.36,long_agentic,46.6,Long Agentic
 MiniMax M4,MiniMax,Open Weights,0.3931,16.89,long_agentic,50.9,Long Agentic
 Muse Wonder 1.0,Meta,Closed API,1.7372,11.33,long_agentic,46.2,Long Agentic
 DeepSeek V4.1 Flash 1017,DeepSeek,Open Weights,0.1369,16.59,long_agentic,38.8,Long Agentic
+Muse Ember 1.1,Meta,Closed API,0.0254,5.14,long_agentic,40.1,Long Agentic
 Claude Haiku 5.5,Anthropic,Closed API,0.8716,58.87,long_agentic,47.9,Long Agentic
 Kimi K3.1 Pro,Moonshot AI,Open Weights,0.737,25.27,long_agentic,38.7,Long Agentic
 Muse Spark 1.3,Meta,Closed API,0.9711,15.25,long_agentic,47.9,Long Agentic
@@ -61,6 +62,7 @@ Qwen4-Max,Alibaba,Closed API,0.5071,34.36,reasoning,92.2,Reasoning
 MiniMax M4,MiniMax,Open Weights,0.3931,16.89,reasoning,85.8,Reasoning
 Muse Wonder 1.0,Meta,Closed API,1.7372,11.33,reasoning,90.6,Reasoning
 DeepSeek V4.1 Flash 1017,DeepSeek,Open Weights,0.1369,16.59,reasoning,89.1,Reasoning
+Muse Ember 1.1,Meta,Closed API,0.0254,5.14,reasoning,90.6,Reasoning
 Claude Haiku 5.5,Anthropic,Closed API,0.8716,58.87,reasoning,82.4,Reasoning
 Kimi K3.1 Pro,Moonshot AI,Open Weights,0.737,25.27,reasoning,91.1,Reasoning
 Muse Spark 1.3,Meta,Closed API,0.9711,15.25,reasoning,89.7,Reasoning
@@ -106,6 +108,7 @@ Qwen4-Max,Alibaba,Closed API,0.5071,34.36,coding,69.8,Coding
 MiniMax M4,MiniMax,Open Weights,0.3931,16.89,coding,79.3,Coding
 Muse Wonder 1.0,Meta,Closed API,1.7372,11.33,coding,74.9,Coding
 DeepSeek V4.1 Flash 1017,DeepSeek,Open Weights,0.1369,16.59,coding,80.4,Coding
+Muse Ember 1.1,Meta,Closed API,0.0254,5.14,coding,78.2,Coding
 Claude Haiku 5.5,Anthropic,Closed API,0.8716,58.87,coding,77.6,Coding
 Kimi K3.1 Pro,Moonshot AI,Open Weights,0.737,25.27,coding,67.8,Coding
 Muse Spark 1.3,Meta,Closed API,0.9711,15.25,coding,84.4,Coding
@@ -151,6 +154,7 @@ Qwen4-Max,Alibaba,Closed API,0.5071,34.36,browser,80.7,Browser
 MiniMax M4,MiniMax,Open Weights,0.3931,16.89,browser,68.5,Browser
 Muse Wonder 1.0,Meta,Closed API,1.7372,11.33,browser,60.0,Browser
 DeepSeek V4.1 Flash 1017,DeepSeek,Open Weights,0.1369,16.59,browser,67.2,Browser
+Muse Ember 1.1,Meta,Closed API,0.0254,5.14,browser,63.7,Browser
 Claude Haiku 5.5,Anthropic,Closed API,0.8716,58.87,browser,69.5,Browser
 Kimi K3.1 Pro,Moonshot AI,Open Weights,0.737,25.27,browser,75.9,Browser
 Muse Spark 1.3,Meta,Closed API,0.9711,15.25,browser,30.9,Browser
@@ -196,6 +200,7 @@ Qwen4-Max,Alibaba,Closed API,0.5071,34.36,data_analysis,83.4,Data Analysis
 MiniMax M4,MiniMax,Open Weights,0.3931,16.89,data_analysis,78.8,Data Analysis
 Muse Wonder 1.0,Meta,Closed API,1.7372,11.33,data_analysis,81.6,Data Analysis
 DeepSeek V4.1 Flash 1017,DeepSeek,Open Weights,0.1369,16.59,data_analysis,79.5,Data Analysis
+Muse Ember 1.1,Meta,Closed API,0.0254,5.14,data_analysis,80.0,Data Analysis
 Claude Haiku 5.5,Anthropic,Closed API,0.8716,58.87,data_analysis,53.1,Data Analysis
 Kimi K3.1 Pro,Moonshot AI,Open Weights,0.737,25.27,data_analysis,79.1,Data Analysis
 Muse Spark 1.3,Meta,Closed API,0.9711,15.25,data_analysis,79.6,Data Analysis
@@ -241,6 +246,7 @@ Qwen4-Max,Alibaba,Closed API,0.5071,34.36,research,84.7,Research
 MiniMax M4,MiniMax,Open Weights,0.3931,16.89,research,86.8,Research
 Muse Wonder 1.0,Meta,Closed API,1.7372,11.33,research,93.0,Research
 DeepSeek V4.1 Flash 1017,DeepSeek,Open Weights,0.1369,16.59,research,78.6,Research
+Muse Ember 1.1,Meta,Closed API,0.0254,5.14,research,90.9,Research
 Claude Haiku 5.5,Anthropic,Closed API,0.8716,58.87,research,84.3,Research
 Kimi K3.1 Pro,Moonshot AI,Open Weights,0.737,25.27,research,82.1,Research
 Muse Spark 1.3,Meta,Closed API,0.9711,15.25,research,82.5,Research
@@ -286,6 +292,7 @@ Qwen4-Max,Alibaba,Closed API,0.5071,34.36,design,79.1,Design
 MiniMax M4,MiniMax,Open Weights,0.3931,16.89,design,77.3,Design
 Muse Wonder 1.0,Meta,Closed API,1.7372,11.33,design,70.9,Design
 DeepSeek V4.1 Flash 1017,DeepSeek,Open Weights,0.1369,16.59,design,79.8,Design
+Muse Ember 1.1,Meta,Closed API,0.0254,5.14,design,70.8,Design
 Claude Haiku 5.5,Anthropic,Closed API,0.8716,58.87,design,79.3,Design
 Kimi K3.1 Pro,Moonshot AI,Open Weights,0.737,25.27,design,73.7,Design
 Muse Spark 1.3,Meta,Closed API,0.9711,15.25,design,74.8,Design

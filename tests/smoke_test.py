@@ -142,7 +142,47 @@ fire("csv export", find("download-csv.data"), {("export-csv-btn", "n_clicks"): 1
 fire("url hydrate", find("workspace-tabs.active_tab"), {("url", "search"): "?access=Open+Weights&tab=tab-illusion"})
 fire("url sync", find("url.search"), {("access-filter", "value"): "Open Weights", ("workspace-tabs", "active_tab"): "tab-illusion"})
 
-print(f"Data: LiveBench {dashboard.RELEASE_DATE}, {len(dashboard.df_models)} models")
+fire("url hydrate release", find("workspace-tabs.active_tab"),
+     {("url", "search"): f"?release={dashboard.CACHED_RELEASES[-1]}&effort=high"})
+
+# 7. Every cached release: switch to it, apply the controls it returns, then fire
+#    every callback (and every preset) with those values.
+release_sync = find("provider-filter.options")
+for rel in dashboard.CACHED_RELEASES:
+    ctrl = dashboard.get_release_controls(rel)
+    switch = {
+        ("release-select", "value"): rel,
+        # A selection from another release, to check it gets pruned.
+        ("radar-model-select", "value"): ["no-such-model-zzz"],
+        ("provider-filter", "value"): ["no-such-provider-zzz"],
+    }
+    result = fire(f"switch to {rel}", release_sync, switch, ["release-select.value"])
+    if result:
+        resp = result["response"]
+        radar_val = resp["radar-model-select"]["value"]
+        if not radar_val or not set(radar_val) <= set(ctrl["model_names"]):
+            failures.append(f"switch to {rel}: radar selection {radar_val} not valid for the release")
+        if resp["provider-filter"]["value"]:
+            failures.append(f"switch to {rel}: stale provider selection kept")
+        if resp["cost-slider"]["max"] != ctrl["max_cost"] or resp["time-slider"]["value"] != ctrl["max_time"]:
+            failures.append(f"switch to {rel}: slider limits not updated")
+        rel_values = {
+            ("release-select", "value"): rel,
+            ("radar-model-select", "value"): radar_val,
+            ("cost-slider", "value"): resp["cost-slider"]["value"],
+            ("time-slider", "value"): resp["time-slider"]["value"],
+        }
+    else:
+        rel_values = {("release-select", "value"): rel}
+    for dep in deps:
+        if not dep.get("clientside_function"):
+            fire(f"release {rel}", dep, rel_values)
+    for button in ["preset-fast", "preset-budget", "reset-btn"]:
+        fire(f"release {rel} {button}", presets, {**rel_values, (button, "n_clicks"): 1}, [f"{button}.n_clicks"])
+    fire(f"release {rel} provider", main, {**rel_values, ("provider-filter", "value"): [ctrl["providers"][0]]})
+
+print(f"Data: LiveBench {dashboard.RELEASE_DATE}, {len(dashboard.df_models)} models; "
+      f"cached releases: {', '.join(dashboard.CACHED_RELEASES)}")
 print(f"{passed} callback calls passed, {len(failures)} failed")
 for failure in failures:
     print("  FAIL", failure)

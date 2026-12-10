@@ -203,6 +203,12 @@
   "effort": "high",
   "open_weight": false
  },
+ "muse-ember-1.1": {
+  "display_name": "Muse Ember 1.1",
+  "organization": "Meta",
+  "effort": "max",
+  "open_weight": false
+ },
  "muse-spark-1.3": {
   "display_name": "Muse Spark 1.3",
   "organization": "Meta",
