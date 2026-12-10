@@ -26,9 +26,8 @@ A Plotly Dash dashboard comparing current LLMs on accuracy vs. test-time compute
 - **Per-release controls.** Provider/Effort/Head-to-Head options, slider limits and preset thresholds come from `get_release_controls(release_id)` in `app.py`. `sync_controls_to_release` rebuilds them when `release-select` changes, keeping selections that still exist. The `ALL_*`/`MAX_*` globals only seed the initial layout.
 - **Category names change between releases.** `app.py` reads them from `data/meta.json`. Code that assumes a specific category (`long_agentic`, `coding`, `reasoning` in the table and parallel coordinates) should be checked after a refresh.
 
-## Known issues / next steps (reviewed 2026-12-10)
-1. **No time data for older releases.** Time charts, the Fast preset and the time limit show nothing, and there is no message saying why. (The Fast button reads "Fast (no time data)" for those releases.)
-2. **Router cost estimate is rough.** `update_workload_simulator` prices each category with the model's average `cost_per_task`, although agentic tasks cost far more than short reasoning questions.
-3. **Head-to-Head axis labels:** `update_radar` pairs `rel_cat_keys` with `rel_meta["categories"]` by position, which would mislabel axes if a release lacked a category.
+- **Missing metrics per release.** When a release has no time (or cost) data, `release_notice()` shows a "DATA GAP" banner, the matching slider and preset are disabled, the scatter plot says the metric has no data, and the simulator ignores the Max Min/Task guardrail with a note. Parallel-coordinates axes with no values are dropped (`parcoords_axes()`), and brush indices are mapped through the same list.
+- **Workload costs.** `data_prep.py` writes `cat_cost_<category>` (category $ ÷ that category's questions). The simulator prices a workload with `workload_cost_per_task()` (each category's own cost per task, weighted by the mix) for both the single-model cards and the hybrid router, falling back to the average `cost_per_task` when a category has no cost data.
 
-The smoke test passes (152 calls) and covers every cached release: it switches `release-select` to each one, checks the rebuilt controls, and fires every callback with them.
+## Known issues / next steps (reviewed 2026-12-10)
+None open. The smoke test passes (173 calls) and covers every cached release: it switches `release-select` to each one, checks the rebuilt controls and the data-gap notice, fires every callback with them, and checks workload cost ordering and radar labels.

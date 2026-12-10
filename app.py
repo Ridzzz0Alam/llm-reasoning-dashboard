@@ -133,11 +133,57 @@ def _release_controls(release_id):
         "budget_cost": round(float(cost.quantile(1 / 3)), 2) if not cost.empty else max_cost,
         "fast_time": float(np.ceil(time_min.quantile(1 / 3))) if not time_min.empty else float(max_time),
         "has_time": not time_min.empty,
+        "has_cost": not cost.empty,
+        "release_date": data_prep.release_label(str(release_id)),
         "radar_defaults": _default_radar_models(rel_models),
     }
 
 
 RELEASE_CONTROLS = {rel: _release_controls(rel) for rel in RELEASE_CACHE}
+
+
+def release_notice(ctrl):
+    """Banner explaining which metrics the selected release has no data for."""
+    missing = [name for name, ok in (("timing", ctrl["has_time"]), ("cost", ctrl["has_cost"])) if not ok]
+    if not missing:
+        return None
+    affected = []
+    if not ctrl["has_time"]:
+        affected.append("time charts, the Fast preset and time limits")
+    if not ctrl["has_cost"]:
+        affected.append("cost charts, the Budget preset and cost limits")
+    return html.Div(
+        [
+            html.Span("DATA GAP", className="insight-tag me-2"),
+            html.Span(
+                f"LiveBench did not publish {' or '.join(missing)} data for release {ctrl['release_date']}, "
+                f"so {' and '.join(affected)} are unavailable for it.",
+                className="small",
+            ),
+        ],
+        className="text-warning d-flex align-items-center flex-wrap gap-1 mb-2",
+    )
+
+
+def parcoords_axes(rel_models):
+    """Parallel-coordinates axes that have at least one value in this release."""
+    return [(c, l) for c, l in PARCOORDS_AXES if c in rel_models.columns and rel_models[c].notna().any()]
+
+
+def workload_cost_per_task(df, weights):
+    """Expected $ per task for a workload mix.
+
+    Each category is priced at what the model actually spent per task in that
+    category (agentic tasks cost far more than short reasoning questions), then
+    weighted by the mix. Falls back to the model's average cost per task where a
+    category has no cost data.
+    """
+    total = pd.Series(0.0, index=df.index)
+    for key, w in weights.items():
+        col = f"cat_cost_{key}"
+        per_cat = df[col] if col in df.columns else pd.Series(np.nan, index=df.index)
+        total = total + per_cat.fillna(df["cost_per_task"]) * w
+    return total
 
 
 def get_release_controls(release_id=None):
@@ -287,6 +333,7 @@ methodology_modal = dbc.Modal(
                         html.Li("Cost per successful task: cost per task ÷ overall score × 100 (penalizes failures and partial credit)."),
                         html.Li("Time per task: mean minutes spent in LLM calls per task over the agentic categories (Design, Research, Browser, Coding, Long Agentic); tool and sandbox time excluded."),
                         html.Li("Blended list price: (3 × input + 1 × output) $ per 1M tokens."),
+                        html.Li("Workload simulator: a workload's cost per task prices each category at what the model spent per task in that category (category $ ÷ its questions), weighted by the workload mix."),
                         html.Li("Pareto frontiers are recomputed for any active filter subset and X/Y metric pair."),
                     ],
                     className="small text-secondary mb-3",
@@ -395,12 +442,15 @@ app.layout = html.Div(
                         dbc.Button("All Models", id="preset-all", className="btn-preset btn-preset-active"),
                         dbc.Button("Closed APIs", id="preset-closed", className="btn-preset"),
                         dbc.Button("Open Weights", id="preset-open", className="btn-preset"),
-                        dbc.Button(fast_label(_DEFAULT_CTRL), id="preset-fast", className="btn-preset"),
-                        dbc.Button(budget_label(_DEFAULT_CTRL), id="preset-budget", className="btn-preset"),
+                        dbc.Button(fast_label(_DEFAULT_CTRL), id="preset-fast", className="btn-preset",
+                                   disabled=not _DEFAULT_CTRL["has_time"]),
+                        dbc.Button(budget_label(_DEFAULT_CTRL), id="preset-budget", className="btn-preset",
+                                   disabled=not _DEFAULT_CTRL["has_cost"]),
                         html.Span(id="active-brush-indicator", className="ms-auto"),
                     ],
                     className="preset-bar mt-3 mb-2",
                 ),
+                html.Div(release_notice(_DEFAULT_CTRL), id="release-notice"),
 
                 # Compact Filter Toolbar
                 html.Div(
@@ -477,6 +527,7 @@ app.layout = html.Div(
                                         step=0.05,
                                         value=MAX_COST_CEIL,
                                         marks=cost_marks(MAX_COST_CEIL),
+                                        disabled=not _DEFAULT_CTRL["has_cost"],
                                     ),
                                 ],
                                 lg=2, md=4, sm=6, className="mb-2 mb-lg-0",
@@ -497,6 +548,7 @@ app.layout = html.Div(
                                         step=1,
                                         value=MAX_TIME_CEIL,
                                         marks=time_marks(MAX_TIME_CEIL),
+                                        disabled=not _DEFAULT_CTRL["has_time"],
                                     ),
                                 ],
                                 lg=2, md=4, sm=6,
@@ -1222,6 +1274,11 @@ def apply_preset_or_reset(*args):
         Output("time-slider", "value", allow_duplicate=True),
         Output("preset-fast", "children"),
         Output("preset-budget", "children"),
+        Output("preset-fast", "disabled"),
+        Output("preset-budget", "disabled"),
+        Output("time-slider", "disabled"),
+        Output("cost-slider", "disabled"),
+        Output("release-notice", "children"),
     ],
     Input("release-select", "value"),
     [
@@ -1267,6 +1324,11 @@ def sync_controls_to_release(release_id, providers, efforts, radar_models, cost_
         rescale(time_val, time_max, ctrl["max_time"]),
         fast_label(ctrl),
         budget_label(ctrl),
+        not ctrl["has_time"],
+        not ctrl["has_cost"],
+        not ctrl["has_time"],
+        not ctrl["has_cost"],
+        release_notice(ctrl),
     )
 
 
@@ -1290,10 +1352,13 @@ def highlight_active_preset(active_preset):
 
 @app.callback(
     [Output("cost-slider-label", "children"), Output("time-slider-label", "children")],
-    [Input("cost-slider", "value"), Input("time-slider", "value")],
+    [Input("cost-slider", "value"), Input("time-slider", "value"), Input("release-select", "value")],
 )
-def update_slider_labels(max_cost, max_time):
-    return f"<= ${max_cost:g}", f"<= {max_time:g} min"
+def update_slider_labels(max_cost, max_time, release_id):
+    ctrl = get_release_controls(release_id)
+    cost_txt = f"<= ${max_cost:g}" if ctrl["has_cost"] else "no data"
+    time_txt = f"<= {max_time:g} min" if ctrl["has_time"] else "no data"
+    return cost_txt, time_txt
 
 
 @app.callback(
@@ -1308,10 +1373,10 @@ def clear_parcoords_brush(_):
 @app.callback(
     Output("parcoords-brush-store", "data"),
     Input("parcoords-graph", "restyleData"),
-    State("parcoords-brush-store", "data"),
+    [State("parcoords-brush-store", "data"), State("release-select", "value")],
     prevent_initial_call=True,
 )
-def capture_parcoords_brush(restyle_data, current_store):
+def capture_parcoords_brush(restyle_data, current_store, release_id):
     if not restyle_data or not isinstance(restyle_data, list):
         return current_store or {}
 
@@ -1322,7 +1387,7 @@ def capture_parcoords_brush(restyle_data, current_store):
             if "constraintrange" in key:
                 try:
                     dim_idx = int(key.split("[")[1].split("]")[0])
-                    col_name = PARCOORDS_AXES[dim_idx][0]
+                    col_name = parcoords_axes(get_release_data(release_id)[0])[dim_idx][0]
                     constraint = val[0] if isinstance(val, list) and len(val) == 1 else val
                     if constraint is None:
                         updated.pop(col_name, None)
@@ -1352,9 +1417,7 @@ def update_parcoords(release_id, access, providers, efforts, search_text, max_co
 
     access_num = dff["access_type"].map({"Open Weights": 0, "Closed API": 1})
     dimensions = []
-    for col, label in PARCOORDS_AXES:
-        if col not in dff.columns:
-            continue
+    for col, label in parcoords_axes(rel_models):
         dim = dict(
             label=label,
             values=dff[col],
@@ -1480,7 +1543,8 @@ def update_linked_views(
             "Median Test-Time Compute",
             f"{fmt_money(med_cost)} / task" if pd.notna(med_cost) else "—",
             f"{med_time:.0f} min per task  ·  {fmt_money(med_success)} per success"
-            if pd.notna(med_time) else "—",
+            if pd.notna(med_time)
+            else (f"no time data  ·  {fmt_money(med_success)} per success" if pd.notna(med_success) else "—"),
             "kpi-tile-rose",
         ),
         kpi_tile(
@@ -1568,6 +1632,14 @@ def update_linked_views(
                     hoverinfo="skip",
                 )
             )
+
+    if plot_df.empty:
+        scatter_fig.add_annotation(
+            text=f"No {x_labels[x_metric].split(' (')[0].lower()} data in this release for the models in view.",
+            showarrow=False,
+            font=dict(size=13, color="#a1a1aa"),
+            xref="paper", yref="paper", x=0.5, y=0.5,
+        )
 
     scatter_fig = base_layout(scatter_fig, height=460)
     scatter_fig.update_layout(
@@ -2090,8 +2162,9 @@ def sync_selection_to_radar(click_data, active_cell, selected_models, viewport_d
 )
 def update_radar(selected_models, release_id):
     rel_models, _, rel_meta = get_release_data(release_id)
-    rel_cat_keys = [c["key"] for c in rel_meta["categories"] if c["key"] in rel_models.columns]
-    categories = [SHORT_LABELS.get(k, c["label"]) for k, c in zip(rel_cat_keys, rel_meta["categories"])]
+    rel_cats_present = [c for c in rel_meta["categories"] if c["key"] in rel_models.columns]
+    rel_cat_keys = [c["key"] for c in rel_cats_present]
+    categories = [SHORT_LABELS.get(c["key"], c["label"]) for c in rel_cats_present]
 
     fig = go.Figure()
     if not selected_models:
@@ -2212,14 +2285,23 @@ def update_workload_simulator(
     weights = {k: v / total_w for k, v in weights.items()}
 
     dff["weighted_score"] = sum(dff[col].fillna(0) * w for col, w in weights.items())
-    dff["monthly_cost"] = dff["cost_per_task"] * volume_tasks
+    dff["workload_cost"] = workload_cost_per_task(dff, weights)
+    dff["monthly_cost"] = dff["workload_cost"] * volume_tasks
 
     # Apply optional Budget & Latency SLA guardrails
+    has_time = get_release_controls(release_id)["has_time"]
+    guard_note = None
     guarded = dff.copy()
     if max_budget is not None and max_budget > 0:
         guarded = guarded[guarded["monthly_cost"].notna() & (guarded["monthly_cost"] <= float(max_budget))]
     if max_sim_time is not None and max_sim_time > 0:
-        guarded = guarded[guarded["time_per_task_min"].notna() & (guarded["time_per_task_min"] <= float(max_sim_time))]
+        if has_time:
+            guarded = guarded[guarded["time_per_task_min"].notna() & (guarded["time_per_task_min"] <= float(max_sim_time))]
+        else:
+            guard_note = html.Div(
+                "Max Min/Task is ignored: this release has no timing data.",
+                className="text-warning small mt-2",
+            )
 
     if guarded.empty:
         msg = html.Div(
@@ -2268,25 +2350,29 @@ def update_workload_simulator(
     for cat_key, w in sorted(weights.items(), key=lambda kv: kv[1], reverse=True):
         if w <= 0:
             continue
-        sub = guarded.dropna(subset=[cat_key, "cost_per_task"])
+        sub = guarded.dropna(subset=[cat_key]).copy()
+        cost_col = f"cat_cost_{cat_key}"
+        # Price the category at what the model spent per task in it.
+        sub["_cat_cost"] = sub[cost_col].fillna(sub["cost_per_task"]) if cost_col in sub.columns else sub["cost_per_task"]
+        sub = sub.dropna(subset=["_cat_cost"])
         if sub.empty:
             continue
         if router_mode == "value":
             # Score per dollar (with slight preference for strong models: score^2 / cost)
-            eff_metric = (sub[cat_key] ** 2) / sub["cost_per_task"].clip(lower=0.01)
+            eff_metric = (sub[cat_key] ** 2) / sub["_cat_cost"].clip(lower=0.01)
             pick = sub.loc[eff_metric.idxmax()]
         else:
             pick = sub.loc[sub[cat_key].idxmax()]
 
         routed_score += pick[cat_key] * w
-        routed_cost_mo += pick["cost_per_task"] * w * volume_tasks
+        routed_cost_mo += pick["_cat_cost"] * w * volume_tasks
         route_pills.append(
             html.Span(
                 [
                     html.Span(f"{SHORT_LABELS.get(cat_key, cat_key)} ({int(round(w*100))}%)", className="router-pill-cat"),
                     html.Span("→", className="text-muted"),
                     html.Span(pick["model_name"], className="router-pill-model"),
-                    html.Span(f"{pick[cat_key]:.1f}", className="mono small text-secondary"),
+                    html.Span(f"{pick[cat_key]:.1f} · {fmt_money(pick['_cat_cost'])}/task", className="mono small text-secondary"),
                 ],
                 className="router-pill",
             )
@@ -2322,6 +2408,7 @@ def update_workload_simulator(
                         className="d-flex align-items-center flex-wrap gap-1 mb-2",
                     ),
                     html.Div(route_pills, className="d-flex flex-wrap gap-2"),
+                    guard_note,
                 ]
             )
         ],

@@ -166,6 +166,9 @@ for rel in dashboard.CACHED_RELEASES:
             failures.append(f"switch to {rel}: stale provider selection kept")
         if resp["cost-slider"]["max"] != ctrl["max_cost"] or resp["time-slider"]["value"] != ctrl["max_time"]:
             failures.append(f"switch to {rel}: slider limits not updated")
+        notice = resp["release-notice"]["children"]
+        if ctrl["has_time"] == bool(notice) or resp["time-slider"]["disabled"] == ctrl["has_time"]:
+            failures.append(f"switch to {rel}: missing-time notice/disabled state wrong (has_time={ctrl['has_time']})")
         rel_values = {
             ("release-select", "value"): rel,
             ("radar-model-select", "value"): radar_val,
@@ -180,6 +183,29 @@ for rel in dashboard.CACHED_RELEASES:
     for button in ["preset-fast", "preset-budget", "reset-btn"]:
         fire(f"release {rel} {button}", presets, {**rel_values, (button, "n_clicks"): 1}, [f"{button}.n_clicks"])
     fire(f"release {rel} provider", main, {**rel_values, ("provider-filter", "value"): [ctrl["providers"][0]]})
+    fire(f"release {rel} time x-axis", main, {**rel_values, ("scatter-x-metric", "value"): "time_per_task_min"})
+    fire(f"release {rel} sim time cap", sim, {**rel_values, ("sim-max-time", "value"): 30})
+    for key in dashboard.WORKLOAD_PROFILES:
+        fire(f"release {rel} profile={key}", sim, {**rel_values, ("workload-profile", "value"): key})
+
+# 8. Workload cost: an agentic-heavy mix must cost more than a reasoning-only mix
+#    for a model with per-category costs (the router prices categories separately).
+rel_models = dashboard.get_release_data(dashboard.DEFAULT_RELEASE)[0]
+row = rel_models.dropna(subset=["cat_cost_long_agentic", "cat_cost_reasoning"]).head(1)
+agentic = dashboard.workload_cost_per_task(row, {"long_agentic": 1.0}).iloc[0]
+reasoning = dashboard.workload_cost_per_task(row, {"reasoning": 1.0}).iloc[0]
+balanced = dashboard.workload_cost_per_task(row, dashboard.WORKLOAD_PROFILES["balanced"]["weights"]).iloc[0]
+if not (agentic > reasoning and reasoning <= balanced <= agentic):
+    failures.append(f"workload cost ordering wrong: agentic={agentic}, reasoning={reasoning}, balanced={balanced}")
+
+# 9. Radar labels line up with the release's categories.
+for rel in dashboard.CACHED_RELEASES:
+    rel_models, _, rel_meta = dashboard.get_release_data(rel)
+    fig, _ = dashboard.update_radar(rel_models["model_name"].head(2).tolist(), rel)
+    expected = [dashboard.SHORT_LABELS.get(c["key"], c["label"]) for c in rel_meta["categories"] if c["key"] in rel_models.columns]
+    theta = list(fig.data[0].theta)[:-1]
+    if theta != expected:
+        failures.append(f"radar labels for {rel}: {theta} != {expected}")
 
 print(f"Data: LiveBench {dashboard.RELEASE_DATE}, {len(dashboard.df_models)} models; "
       f"cached releases: {', '.join(dashboard.CACHED_RELEASES)}")

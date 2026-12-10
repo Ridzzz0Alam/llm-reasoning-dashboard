@@ -16,6 +16,7 @@ An interactive dashboard for comparing current LLMs on **accuracy vs. test-time 
   - **Cost per task:** total $ spent ÷ total questions.
   - **Cost per successful task:** cost per task ÷ overall score × 100.
   - **Time per task:** mean minutes in LLM calls per task over the agentic categories.
+  - **Workload cost (simulator):** each category priced at its own measured cost per task, weighted by the workload mix.
 - If the network is unavailable, the pipeline falls back to the most recent cached release.
 
 Note: every model on the current leaderboard is a reasoning model, so the dashboard compares models by how much test-time compute they spend rather than "reasoning vs. standard".

@@ -259,6 +259,9 @@ def build_from_raw(release: str, write_outputs: bool = True):
     for col in cost_cats:
         # Each category's share of cost_per_task (these sum to cost_per_task).
         cost_df[f"cost_share_{col}"] = c[col] / total_q
+        # What one task in this category costs; used to price a workload mix.
+        nq = c[f"nq_{col}"]
+        cost_df[f"cat_cost_{col}"] = c[col] / nq.where(nq > 0)
     for src, dst in [
         ("input_price_per_million", "input_price_1m"),
         ("output_price_per_million", "output_price_1m"),
